@@ -229,7 +229,7 @@ const Room = (() => {
       if(!game.fun||msg.hand!==game.hand||!Number.isInteger(msg.index)||msg.index<0)return;
       const event={type:'fun',hand:game.hand,from:id,index:msg.index,kind:msg.kind};
       if(msg.kind==='throw'){
-        if(msg.index>=Poker.PROPS.length||!game.players.some(q=>q.online&&q.id===msg.to&&q!==p))return;
+        if(!Poker.canThrow(game,id,msg.index)||!game.players.some(q=>q.online&&q.id===msg.to&&q!==p))return;
         event.to=msg.to;
       }else if(msg.kind!=='quip'||msg.index>=Poker.QUIPS.length)return;
       if(Date.now()<(reactions.get(id)||0))return;
@@ -447,7 +447,7 @@ const Room = (() => {
       }
       const seatKey=await fingerprint(token);
       if(e!==epoch||live)return;
-      game=Poker.fresh();game.singleRebuy=true;game.fun=true;Poker.seat(game,me,name);
+      game=Poker.fresh();game.singleRebuy=true;game.fun=true;game.prizes=true;Poker.seat(game,me,name);
       game.hostId=me;tokens.set(seatKey,me);
       monitor(codeOf(32),1,me);
       game.voiceEnabled=true;game.players[0].voice=hooks.voiceCapable?codeOf(16):'';

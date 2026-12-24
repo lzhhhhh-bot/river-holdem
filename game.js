@@ -3,9 +3,34 @@ const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
   const REBUY_MS=30000,blindSteps=[5,10,15,25,40,60,100,150,250,400,600,1000];
   const ranks='23456789TJQKA', suits='♠♥♣♦';
-  const PROPS=['鸡蛋','西红柿','拖鞋','鲜花'];
+  const PROPS=['鸡蛋','西红柿','拖鞋','鲜花','烟花','锦鲤'];
+  const FIREWORK_STARS=3;
+  function canThrow(g,id,i){
+    if(!Number.isInteger(i)||i<0||i>=PROPS.length)return false;
+    if(i<4)return true;
+    const prize=g.tournament?.entries.find(e=>e.id===id)?.prize;
+    return !!(g.prizes&&prize&&(i===4?prize.stars>=FIREWORK_STARS:prize.lucky));
+  }
+  // Apply once at settlement. A prize never enters the pot or the ranking calculation.
+  function reward(g,p){
+    const e=g.tournament.entries.find(q=>q.id===p.id);
+    const last=e.prize||{stars:0,run:0,lucky:false};
+    if(last.hand===g.hand||p.departed)return;
+    const run=p.delta>0?Math.max(0,last.run)+1:p.delta<0?Math.min(0,last.run)-1:0;
+    const heavy=p.delta<0&&-2*p.delta>=e.before;
+    const comfort=heavy||(run<0&&run%3===0);
+    const gain=run>=2?2:run===1||comfort?1:0;
+    const stars=last.stars+gain;
+    const reason=heavy?'再接再厉':comfort?'时来运转':run>=2?run+' 连胜':run===1?'赢牌':'';
+    const unlock=[];
+    if(comfort&&!last.lucky)unlock.push('锦鲤');
+    if(last.stars<FIREWORK_STARS&&stars>=FIREWORK_STARS)unlock.push('烟花');
+    e.prize={hand:g.hand,stars,run,gain,reason,comfort,lucky:last.lucky||comfort,unlock};
+    if(gain)log(g,p.name+' · '+reason+' +'+gain+' 星'+(unlock.length?' · 解锁'+unlock.join('、'):''));
+  }
   const QUIPS=['你有东西吗？','再想想？','谢谢老板！','就这？','有本事全下！','跟得起吗？','你是真敢啊！','河牌救我！'];
   const FUN_CD=1800;
+  const cheers=['你们打牌，我来收租！','这就没人跟了？','谢谢各位老板捧场！','别急，排队给我送！','你们的筹码真好用！','下把记得带点牌来！','这桌我坐庄，谁有意见？','你们先聊，我数个钱。'];
   // Titles only use public actions, public showdowns and voluntary two-card reveals.
   const titles=[
     ['忍者神龟','最长连续弃牌，至少 10 手',s=>s.streak>=10?s.streak:0],
@@ -41,6 +66,7 @@ const Poker = (() => {
     const lead=Math.max(...turn.values()),final=Math.max(...ranking.values());
     for(const p of g.players){
       if(!p.playing)continue;
+      if(g.prizes)reward(g,p);
       const s=stats(g,p);
       s.hands++;s.net+=p.delta;
       if(p.shove)s.shoves++;
@@ -363,6 +389,9 @@ const Poker = (() => {
       if(active(p))p.tag=p.handName;
     }
     if(g.tournament)recordHand(g,alive,ranking);
+    const lines=g.results.length>1?['这桌的分，我们包了！','我们分，你们看！','多谢各位，见者有份！']:cheers;
+    const choices=lines.filter(s=>s!==g.cheer&&(alive.length===1||s!=='这就没人跟了？'));
+    g.cheer=choices[rand(choices.length)];
     g.history.unshift({hand:g.hand,results:g.results,scores:g.players.filter(p=>p.playing).map(p=>({name:p.name,delta:p.delta}))});
     g.history.length=Math.min(30,g.history.length);
     g.turn=-1;g.running=false;g.phase='本手结算';delete g.deck;
@@ -377,6 +406,6 @@ const Poker = (() => {
       players:visible.map(p=>({...p,cards:p.cards.map((c,i)=>p.id===id||p.reveal||(!g.running&&(p.shown&(1<<i)))?c:null)}))};
   }
   return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate,
-    PROPS,QUIPS,FUN_CD,titles,showCards};
+    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS};
 })();
 if(typeof module!=='undefined')module.exports=Poker;

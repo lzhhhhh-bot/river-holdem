@@ -114,7 +114,7 @@ function social(){
     (deputy?'<small>备用房主 · '+esc(deputy.name)+'　同步完整牌局</small>':'')+
     (G.viewers?.length?'<div class="viewers">观战 '+G.viewers.length+' 人 · '+G.viewers.map(esc).join('、')+'</div>':'')+
     '<div class="pair">'+(t?.done?'':btn('invite',icon('copy')+'邀请好友','gold'))+
-    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+btn('leave',watching()?'退出观战':'离开房间')+'</div>';
+    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+'</div>';
 }
 function tournamentBoard(){
   const t=G.tournament;
@@ -137,11 +137,12 @@ function podium(){
   const t=G.tournament,champ=t.entries.find(e=>e.id===t.champion);
   popup('podium','锦标赛结算','<div class="trophy">'+icon('cup')+'<b>'+(champ?'冠军 · '+esc(champ.name):'比赛结束')+'</b>'+
     (champ?'<span>赢得全部 '+t.total+' 筹码</span>':'')+'</div>'+tournamentBoard()+
-    (G.fun?btn('medals','查看本场称号','wide'):'')+(mode==='host'?btn('reset','筹备下一场','gold wide'):btn('close','返回牌桌','wide')));
+    (G.fun?'<div class="pair">'+btn('medals','本场称号')+(G.prizes?btn('prizes','本场奖励'):'')+'</div>':'')+(mode==='host'?btn('reset','筹备下一场','gold wide'):btn('close','返回牌桌','wide')));
 }
 function ledger(){
   let html='<div class="tabs">'+btn('board',icon('cup')+'计分板',tab==='board'?'chosen':'')+btn('events',icon('list')+'牌局记录',tab==='events'?'chosen':'')+'</div>';
-  if(G.fun)html='<div class="tabs trio">'+btn('board','排名',tab==='board'?'chosen':'')+btn('events','记录',tab==='events'?'chosen':'')+btn('medals',icon('cup')+'称号',tab==='medals'?'chosen':'')+'</div>';
+  if(G.fun)html='<div class="tabs trio">'+btn('board','排名',tab==='board'?'chosen':'')+btn('events','记录',tab==='events'?'chosen':'')+btn('medals','称号',tab==='medals'?'chosen':'')+(G.prizes?btn('prizes','奖励',tab==='prizes'?'chosen':''):'')+'</div>';
+  if(tab==='prizes'&&G.prizes)return html+TableFun.prizes();
   if(tab==='medals')return html+TableFun.medals();
   if(tab==='board'){
     if(G.tournament)return html+tournamentBoard();
@@ -178,8 +179,8 @@ function players(){
     let text=!p.online?'离线':now?'思考中':p.fold?'已弃牌':p.playing&&!G.running?signed(p.delta):p.tag;
     const wager=G.running&&p.bet>0;
     if(dense&&wager&&!mine)text=(text||'已下')+' '+p.bet;
-    return '<div data-player="'+esc(p.id)+'" class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold&&!p.shown?' folded':'')+(p.win?' winner':'')+'">'+
-    (p.cards.length&&(!p.fold||p.shown)?'<div class="hand '+(p.cards.some(Boolean)?'open':'')+'">'+p.cards.map((c,j)=>card(c,!!(p.shown&(1<<j)))).join('')+'</div>':'')+
+    return '<div data-player="'+esc(p.id)+'" class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold?' folded':'')+(p.win?' winner':'')+'">'+
+    (p.cards.length?'<div class="hand '+(p.cards.some(Boolean)?'open':'')+'">'+p.cards.map((c,j)=>card(c,!!(p.shown&(1<<j)))).join('')+'</div>':'')+
     '<div class="plate">'+face(p.icon)+'<div><b>'+esc(p.name)+(mine?' · 我':'')+'</b><span>'+chip+p.stack+'</span>'+(title?'<small class="byname">'+title+'</small>':'')+'</div>'+
     (G.fun&&p.online&&!watching()?btn('fun','','seat-hit','data-id="'+esc(p.id)+'" aria-label="与'+esc(p.name)+'互动"'):'')+
     (d?'<i class="dealer">D</i>':'')+(p.online&&p.mic?'<i class="live-mic" title="已开麦" aria-label="已开麦">'+icon('mic')+'</i>':'')+'</div>'+
@@ -201,17 +202,17 @@ function controls(){
   if(t?.waiting.length){
     const buy=Poker.canBuy(G,p);
     return '<div class="finish"><div><b>'+(buy?'最后一次补分机会':'等待 '+t.waiting.length+' 人决定补分')+'</b>'+
-      '<small><span id="clock"></span> · 超时自动放弃</small></div>'+(buy?'<div class="rebuy-actions">'+btn('buy','补入 1000 分','gold')+btn('decline','放弃并观战')+'</div>':btn('scores','查看排名'))+'</div>';
+      '<small><span id="clock"></span> · 超时自动放弃</small>'+TableFun.receipt(myID)+'</div>'+(buy?'<div class="rebuy-actions">'+btn('buy','补入 1000 分','gold')+btn('decline','放弃并观战')+'</div>':btn('scores','查看排名'))+'</div>';
   }
   const out=!!t&&!p.stack;
   if(!G.running){
     const count=G.players.filter(q=>q.online&&(q.stack||q.bot)).length,offline=G.singleRebuy&&(!t||count<2)&&G.players.some(q=>!q.online&&q.stack);
-    const result=G.hand?G.results.map(r=>esc(r.name)+' · '+esc(r.kind)+' +'+r.amount).join(' / '):'等待好友入座';
+    const result=!G.hand?'等待好友入座':G.results.length>2?G.results.length+' 人分池 · 共 '+G.pot+' 分':G.results.map(r=>esc(r.name)+' · '+esc(r.kind)+' +'+r.amount).join(' / ');
     const buy=Poker.canBuy(G,p);
     const action=buy?btn('buy','补入 1000 分','gold'):mode==='guest'?btn('scores','查看计分'):btn('start',(G.hand?'下一手':G.singleRebuy?'开始比赛':'开始发牌')+icon('arrow'),'gold',count<2||offline?'disabled':'');
     const status=offline?'等待掉线选手回桌':out?'本场已出局 · 观战中':!G.hand&&G.singleRebuy?'至少 2 人 · 可中途加入':count<2?'至少需要 2 人有筹码入座':mode==='guest'?'等待房主发牌':'已就绪 '+count+' 人';
     return '<div class="finish"><div><b>'+result+'</b><small>'+
-      (G.hand&&p.playing?'本手净分 '+signed(p.delta)+'　':'')+status+'</small></div>'+action+'</div>';
+      (G.hand&&p.playing?'本手净分 '+signed(p.delta)+'　':'')+status+'</small>'+TableFun.receipt(myID)+'</div>'+action+'</div>';
   }
   if(!p.playing&&out)return '<div class="finish"><b>本场已出局 · 观战中</b>'+btn('scores','查看排名')+'</div>';
   if(!p.playing&&t)return '<div class="finish"><div><b>已入座 · 下一手参赛</b><small>初始 1000 分 · 可补分一次</small></div>'+btn('scores','查看排名')+'</div>';
@@ -250,6 +251,8 @@ function paint(g,id,m,c,time){
   $('#blinds').textContent=(g.sb||5)+' / '+(g.sb||5)*2;
   $('#round').textContent=g.hand?'第 '+g.hand+' 手':'等待开局';
   $('#friends').textContent=net()?code:'好友联机';
+  $('#exitRoom').hidden=!net();
+  $('#exitRoom').textContent=watching()?'退出观战':'退出房间';
   $('#center').innerHTML=center();$('#seats').innerHTML=players();
   if(moved||foldChanged||!G.running||watching())$('#controls').innerHTML=controls();
   TableFun.sync(previous,changed);
@@ -257,7 +260,7 @@ function paint(g,id,m,c,time){
   $('#ledger').innerHTML=ledger();
   if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();
   if(modal==='friends'&&net())$('#dialogBody .details').innerHTML=social();
-  if(finished)podium();
+  if(finished&&!$('.victory'))podium();
   clock();
 }
 function raiseBox(){
@@ -327,11 +330,11 @@ document.addEventListener('click',e=>{
     case 'sit':if(watching())Room.send({type:'sit'});break;
     case 'mic':Voice.toggle();break;
     case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。全下动画跟随声音开关和设备的减少动态效果设置。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。弃牌后自己的牌变灰，其他人仍看到牌背。右上角可单独退出房间或退出观战。</p><h3>赢家与奖励</h3><p>每手赢家在桌心撒金币，配一句随机嘲讽。锦标赛净赢得 1 星，连胜从第二手起每手得 2 星，集 3 星解锁烟花。每连亏 3 手或一手净亏至少一半起手筹码，得 1 星并解锁锦鲤。计分板「奖励」可查进度。动效和星星不影响筹码。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，其他入座的好友就能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
-    case 'board':case 'events':case 'medals':tab=b.dataset.go;$('#ledger').innerHTML=ledger();if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();else if(modal==='podium')popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
+    case 'board':case 'events':case 'medals':case 'prizes':tab=b.dataset.go;$('#ledger').innerHTML=ledger();if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();else if(modal==='podium')popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
     case 'create':Room.connect(nick());break;
     case 'returnSeat':{
       const id=recentRoom();
@@ -349,7 +352,7 @@ document.addEventListener('click',e=>{
     }
     case 'code':copy(code);break;
     case 'invite':copy(invitation());break;
-    case 'leave':if(watching()){Room.leave();leave();break}popup('leave','离开房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。想稍后回来，请直接关闭网页。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p>'+btn('cancel','确定离开','wide'));break;
+    case 'leave':if(watching()){Room.leave();leave();break}popup('leave','退出房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。想稍后回来，请直接关闭网页。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p><div class="pair">'+btn('close','留在牌桌')+btn('cancel','确定退出','fold')+'</div>');break;
     case 'editRoom':leave();join(b.dataset.code);break;
     case 'retry':if(b.dataset.watch)Room.watch(nick(),b.dataset.code);else Room.connect(nick(),b.dataset.code);break;
     case 'cancel':
