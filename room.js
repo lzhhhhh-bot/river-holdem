@@ -8,6 +8,14 @@ const Room = (() => {
   let peer,game,timer,waiter,channel,mode='practice',room='',me='host',live=false;
   let epoch=0,connections=new Map(),tokens=new Map(),hooks,deadline=0,serial=0;
   let relay,heartbeat,retry,signaling,notifyTimer,token='',tokenRoom='',attempt=0;
+  const releases=new Map(),kicked=new Set();
+  function leave(){
+    if(mode==='guest'&&channel?.open&&live){
+      channel.send({type:'leave'});
+      // Let the leave message flush before tearing down the transport.
+      channel=null;
+    }
+  }
   function stop(){
     epoch++;clearTimeout(timer);clearTimeout(waiter);clearTimeout(retry);clearInterval(heartbeat);
     clearTimeout(signaling);clearTimeout(notifyTimer);live=false;
@@ -15,7 +23,8 @@ const Room = (() => {
     if(mode==='host')for(const c of connections.values())if(c.open)c.send({type:'end'});
     const old=peer,bridge=relay;relay=null;
     setTimeout(()=>{old?.destroy();bridge?.stop()},350);
-    connections.clear();tokens.clear();peer=null;channel=null;deadline=0;
+    for(const t of releases.values())clearTimeout(t);
+    releases.clear();kicked.clear();connections.clear();tokens.clear();peer=null;channel=null;deadline=0;
   }
   function practice(name){
     stop();mode='practice';room='';me='host';game=Poker.fresh();
@@ -35,19 +44,37 @@ const Room = (() => {
     }
     if(Poker.act(game,p.id,t,to,game.revision))update();
   }
-  function update(){
+  function update(until=0){
     clearTimeout(timer);deadline=0;
     const p=game.players[game.turn];
     if(p){
       if(p.bot)timer=setTimeout(()=>auto(p),740);
       else if(mode==='host'){
-        const rev=game.revision,grace=p.online?45000:18000;deadline=Date.now()+grace;
+        const rev=game.revision;deadline=until||Date.now()+Poker.TURN_MS;
         timer=setTimeout(()=>{
           if(game.revision===rev&&Poker.act(game,p.id,Poker.options(game).call?'fold':'call',0,rev))update();
-        },grace);
+        },Math.max(0,deadline-Date.now()));
       }
     }
     broadcast();
+  }
+  function release(id,reason){
+    if(mode!=='host'||id==='host')return;
+    const actor=game.players[game.turn],phase=game.phase;
+    if(!Poker.vacate(game,id,reason))return;
+    clearTimeout(releases.get(id));releases.delete(id);
+    for(const [k,v] of tokens)if(v===id){
+      tokens.delete(k);
+      if(reason==='被房主移出')kicked.add(k);
+    }
+    const c=connections.get(id);
+    connections.delete(id);
+    if(c?.open){
+      if(reason==='被房主移出')c.send({type:'kicked'});
+      setTimeout(()=>c.close(),500);
+    }
+    // Removing a different seat must not grant the current player extra time.
+    update(actor===game.players[game.turn]&&phase===game.phase?deadline:0);
   }
   function broadcast(){
     if(mode==='host')for(const [id,c] of connections)if(c.open){
@@ -70,13 +97,8 @@ const Room = (() => {
       for(const b of game.players)if(b.bot&&!b.stack){b.bought+=Poker.BUY;b.stack=Poker.BUY}
       if(Poker.start(game))update();
     }
-    if(msg.type==='remove'&&id==='host'&&!game.running){
-      const i=game.players.findIndex(q=>!q.online&&q.id===msg.id);
-      if(i<0)return;
-      for(const [k,v] of tokens)if(v===msg.id)tokens.delete(k);
-      if(game.dealer>=i)game.dealer--;
-      game.players.splice(i,1);broadcast();
-    }
+    if(msg.type==='remove'&&id==='host')release(msg.id,'被房主移出');
+    if(msg.type==='leave'&&id!=='host')release(id,'离桌');
   }
   function send(msg){
     if(mode==='guest'){if(channel?.open&&live)channel.send(msg);return}
@@ -93,6 +115,9 @@ const Room = (() => {
       if(e!==epoch||!id||connections.get(id)!==c)return;
       connections.delete(id);
       const p=game.players.find(p=>p.id===id);p.online=false;
+      releases.set(id,setTimeout(()=>{
+        if(e===epoch&&!p.online)release(id,'掉线超时离桌');
+      },30000));
       Poker.log(game,p.name+' · 离线');broadcast();
     };
     c.on('close',drop);c.on('error',drop);
@@ -107,15 +132,17 @@ const Room = (() => {
       function reject(text){c.send({type:'denied',text});setTimeout(()=>c.close(),500)}
       const name=clean(msg.name);
       if(msg.type!=='join'||!name||typeof msg.token!=='string'||!/^[A-Z2-9]{32}$/.test(msg.token))return reject('入座资料不完整');
+      if(kicked.has(msg.token))return reject('房主已将你移出此桌');
       let next=tokens.get(msg.token);
       if(!next){
-        if(game.players.some(q=>q.name===name))return reject('昵称已被使用，请换一个昵称');
+        if(game.players.some(q=>!q.departed&&q.name===name))return reject('昵称已被使用，请换一个昵称');
         next='p'+(++serial);
-        if(!Poker.seat(game,next,name))return reject('本桌已满，最多 6 人');
+        if(!Poker.seat(game,next,name))return reject('本桌已满，最多 '+Poker.LIMIT+' 人');
         tokens.set(msg.token,next);
       }
       c.protocol2=msg.version===2;
       id=next;const old=connections.get(id);connections.set(id,c);
+      clearTimeout(releases.get(id));releases.delete(id);
       if(old?.open)old.send({type:'replaced'});
       if(old)setTimeout(()=>old.close(),300);
       const p=game.players.find(p=>p.id===id);p.online=true;
@@ -166,6 +193,7 @@ const Room = (() => {
         if(e!==epoch||channel!==c||!msg)return;
         last=Date.now();
         if(msg.type==='denied')return fail(msg.text);
+        if(msg.type==='kicked')return fail('房主已将你移出此桌。',false);
         if(msg.type==='end')return fail('房主已解散牌桌',false);
         if(msg.type==='replaced')return fail('原座位已在其他页面恢复。',false);
         if(msg.type!=='state')return;
@@ -229,5 +257,5 @@ const Room = (() => {
     else setTimeout(bridge,1000);
     direct();
   }
-  return {init:h=>hooks=h,practice,send,connect,clean,stop};
+  return {init:h=>hooks=h,practice,send,connect,clean,stop,leave};
 })();

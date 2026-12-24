@@ -1,6 +1,6 @@
 'use strict';
 const Poker = (() => {
-  const SB=5, BB=10, BUY=1000;
+  const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=30000;
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const names=['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺','皇家同花顺'];
   function rand(n){
@@ -37,8 +37,9 @@ const Poker = (() => {
   const label=score=>names[Math.floor(score/15**5)];
   const fresh=()=>({players:[],hand:0,phase:'等候入座',running:false,turn:-1,dealer:-1,board:[],pot:0,log:[],history:[],revision:0,price:0,raise:BB});
   function seat(g,id,name,bot=false){
-    if(g.players.length>=6||g.players.some(p=>p.id===id))return false;
-    let icon=0;while(g.players.some(p=>p.icon===icon))icon++;
+    const seated=g.players.filter(p=>!p.departed);
+    if(seated.length>=LIMIT||g.players.some(p=>p.id===id))return false;
+    let icon=0;while(seated.some(p=>p.icon===icon))icon++;
     g.players.push({id,name,bot,icon,online:true,stack:BUY,bought:BUY,bet:0,total:0,delta:0,win:0,cards:[],playing:false,fold:false,tag:g.running?'下手入座':'已入座',wins:0});
     return true;
   }
@@ -51,6 +52,29 @@ const Poker = (() => {
     return -1;
   }
   const active=p=>p.playing&&!p.fold, can=p=>active(p)&&p.stack>0;
+  // Preserve contributions and the original betting order until pots are settled.
+  function compact(g){
+    for(let i=g.players.length-1;i>=0;i--){
+      const p=g.players[i];
+      if(!p.departed||(g.running&&p.playing))continue;
+      if(g.dealer>=i)g.dealer--;
+      if(g.turn>i)g.turn--;
+      g.players.splice(i,1);
+    }
+  }
+  function vacate(g,id,reason){
+    const p=g.players.find(q=>q.id===id&&!q.departed);
+    if(!p)return false;
+    p.online=false;p.departed=true;
+    log(g,p.name+' · '+reason);
+    if(g.running&&can(p)){
+      p.fold=true;
+      g.revision++;
+      advance(g,g.turn-1);
+    }
+    compact(g);
+    return true;
+  }
   function pay(g,p,amount){
     const x=Math.min(p.stack,amount);
     p.stack-=x;p.bet+=x;p.total+=x;g.pot+=x;
@@ -121,13 +145,20 @@ const Poker = (() => {
       const score=p.reveal?best([...p.cards,...g.board]):0;
       p.handName=p.reveal?label(score):'其余玩家弃牌';ranking.set(p,score);
     }
-    const levels=[...new Set(g.players.map(p=>p.total).filter(Boolean))].sort((a,b)=>a-b);
+    // Refunds must not change which players contributed to later tiers.
+    const invested=new Map(g.players.map(p=>[p,p.total]));
+    const levels=[...new Set([...invested.values()].filter(Boolean))].sort((a,b)=>a-b);
     let last=0;
     for(const level of levels){
-      const paid=g.players.filter(p=>p.total>=level);
+      const paid=g.players.filter(p=>invested.get(p)>=level);
       const amount=paid.length*(level-last);last=level;
       if(paid.length===1){paid[0].stack+=amount;paid[0].total-=amount;continue}
       const eligible=paid.filter(active);
+      if(!eligible.length){
+        // All contenders for this side pot left before showdown.
+        for(const p of paid){p.stack+=amount/paid.length;p.total-=amount/paid.length}
+        continue;
+      }
       const high=Math.max(...eligible.map(p=>ranking.get(p)));
       const winners=eligible.filter(p=>ranking.get(p)===high);
       const pos=p=>(g.players.indexOf(p)-g.dealer-1+g.players.length)%g.players.length;
@@ -143,11 +174,14 @@ const Poker = (() => {
     g.history.unshift({hand:g.hand,results:g.results,scores:g.players.filter(p=>p.playing).map(p=>({name:p.name,delta:p.delta}))});
     g.history.length=Math.min(30,g.history.length);
     g.turn=-1;g.running=false;g.phase='本手结算';delete g.deck;
+    compact(g);
   }
   function view(g,id){
     const {deck,...v}=g;
-    return {...v,players:g.players.map(p=>({...p,cards:p.id===id||p.reveal?p.cards:p.cards.map(()=>null)}))};
+    const visible=g.players.filter(p=>!p.departed);
+    return {...v,turn:visible.indexOf(g.players[g.turn]),dealer:visible.indexOf(g.players[g.dealer]),
+      players:visible.map(p=>({...p,cards:p.id===id||p.reveal?p.cards:p.cards.map(()=>null)}))};
   }
-  return {fresh,seat,start,act,options,best,label,view,rand,BUY,SB,BB,log};
+  return {fresh,seat,start,act,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,log,vacate};
 })();
 if(typeof module!=='undefined')module.exports=Poker;
