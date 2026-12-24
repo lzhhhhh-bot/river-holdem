@@ -61,9 +61,20 @@ function popup(kind,title,body,closable=true){
 $('#dialog').oncancel=e=>{e.preventDefault();if(!['busy','fail'].includes(modal))closeModal()};
 const mine=()=>G.players.find(p=>p.id===myID);
 const turn=()=>G.players[G.turn];
-const myTurn=()=>turn()?.id===myID;
+let pendingRevision=null;
+const myTurn=()=>turn()?.id===myID&&pendingRevision===null;
 const net=()=>mode!=='practice';
-const invitation=()=>location.href.split('#')[0]+'#'+code;
+function roomURL(id=''){
+  const u=new URL(location.href);
+  u.search=id?'?room='+id:'';
+  u.hash=id;
+  return u.href;
+}
+const invitation=()=>roomURL(code);
+function readRoom(value){
+  const text=value.trim().toUpperCase();
+  return text.match(/(?:^|[?#&](?:ROOM=)?)([A-Z2-9]{6})(?=$|[^A-Z0-9])/)?.[1]||'';
+}
 function social(){
   if(!net())return '<h2>'+icon('friends')+'好友联机<small>2–6 人</small></h2>'+
     '<label class="field">'+icon('person')+'<input aria-label="你的昵称" class="nickname" maxlength="10" placeholder="输入你的昵称" value="'+esc(name)+'"></label>'+
@@ -123,6 +134,7 @@ function controls(){
   }
   const o=Poker.options(G),enabled=myTurn(),disabled=enabled?'':'disabled';
   let hint=enabled?'轮到你行动':!p.playing?'下一手自动入座':p.fold?'你已弃牌':'等待 '+esc(turn().name)+' 行动';
+  if(pendingRevision!==null)hint='已提交，等待同步…';
   const info=enabled?(o.call?'需跟注 '+o.call:'可以过牌'):'';
   return '<div class="turn"><b class="'+(enabled?'gain':'')+'">'+hint+'</b><span id="clock"></span><small>'+info+'</small></div>'+
     '<div class="actions">'+btn('fold','弃牌','fold',disabled)+btn('call',enabled&&o.call?(o.call===p.stack?'全下 ':'跟注 ')+o.call:'过牌','call',disabled)+
@@ -135,6 +147,7 @@ setInterval(clock,250);
 function paint(g,id,m,c,time){
   const changed=mode!==m||code!==c||G?.hand!==g.hand;
   const moved=changed||G?.revision!==g.revision;
+  if(moved)pendingRevision=null;
   G=g;myID=id;mode=m;code=c;deadline=time;
   if(moved&&modal==='raise')closeModal();
   if(moved)ding(myTurn()||!g.running);
@@ -163,13 +176,26 @@ function setAmount(x){
   const o=Poker.options(G);
   $('#amount').value=$('#range').value=Math.min(o.max,Math.max(o.min,Math.round(+x)||0));
 }
+document.addEventListener('paste',e=>{
+  if(e.target.id!=='roomInput')return;
+  const id=readRoom(e.clipboardData.getData('text'));
+  if(id){e.preventDefault();e.target.value=id}
+});
 document.addEventListener('input',e=>{
   if(e.target.id==='range')setAmount(e.target.value);
   if(e.target.id==='amount')$('#range').value=e.target.value;
   if(e.target.classList.contains('nickname'))name=e.target.value;
   if(e.target.id==='roomInput')e.target.value=e.target.value.replace(/[^a-z0-9]/ig,'').toUpperCase();
 });
-function act(action,to){closeModal();Room.send({type:'act',action,to,rev:G.revision})}
+function act(action,to){
+  if(!myTurn())return;
+  closeModal();
+  if(mode==='guest'){
+    pendingRevision=G.revision;
+    $('#controls').innerHTML=controls();clock();
+  }
+  Room.send({type:'act',action,to,rev:G.revision});
+}
 function nick(){
   name=Room.clean(name)||'牌友'+(100+Poker.rand(900));
   try{localStorage.setItem('river-name',name)}catch{}
@@ -187,10 +213,10 @@ async function copy(s){
   try{await navigator.clipboard.writeText(s);note('已复制到剪贴板')}
   catch{popup('copy','长按复制','<input readonly value="'+esc(s)+'">');$('#dialogBody input').select()}
 }
-function leave(){closeModal();history.replaceState(null,'',location.href.split('#')[0]);Room.practice(nick());$('#social').innerHTML=social()}
-Room.init({show:paint,note,ready:()=>{closeModal();tab='board';note('已连接好友桌')},
+function leave(){closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
+Room.init({show:paint,note,ready:route=>{closeModal();tab='board';pendingRevision=null;G=null;note(route?'已连接好友桌 · '+route:'房间已创建')},
   busy:text=>popup('busy','好友联机','<p>'+text+'</p>'+btn('cancel','取消','wide'),false),
-  fail:(s,retry)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('retry','重新连接','gold wide','data-code="'+esc(retry)+'"'):''),false)
+  fail:(s,retry)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry','重新连接','gold wide','data-code="'+esc(retry)+'"'):''),false)
 });
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-go]');if(!b)return;
@@ -207,11 +233,12 @@ document.addEventListener('click',e=>{
     case 'connect':{
       let id=$('#roomInput').value.trim().toUpperCase();
       if(!/^[A-Z2-9]{6}$/.test(id)){note('请输入 6 位房间号');break}
-      history.replaceState(null,'','#'+id);Room.connect(nick(),id);break;
+      history.replaceState(null,'',roomURL(id));Room.connect(nick(),id);break;
     }
     case 'code':copy(code);break;
     case 'invite':copy(invitation());break;
     case 'leave':popup('leave',mode==='host'?'解散房间？':'离开房间？','<p>请先记下本桌净分。'+(mode==='host'?'解散后所有玩家将失去连接。':'离开后本手将自动过牌或弃牌。')+'</p>'+btn('cancel','确定离开','wide'));break;
+    case 'editRoom':leave();join(b.dataset.code);break;
     case 'retry':Room.connect(nick(),b.dataset.code);break;
     case 'cancel':leave();break;
     case 'fold':case 'call':act(b.dataset.go);break;
@@ -225,4 +252,9 @@ document.addEventListener('click',e=>{
   }
 });
 soundIcon();Room.practice(name);
-if(/^#[A-Z2-9]{6}$/i.test(location.hash))join(location.hash.slice(1).toUpperCase());
+function openInvite(){
+  const id=readRoom(location.hash)||readRoom(location.search);
+  if(id&&!net()&&modal!=='busy')join(id);
+}
+window.addEventListener('hashchange',openInvite);
+openInvite();

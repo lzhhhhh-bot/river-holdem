@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.peerjs.com wss://*.peerjs.com; base-uri 'none'; object-src 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.peerjs.com wss://*.peerjs.com wss://broker.emqx.io:8084 wss://test.mosquitto.org:8081; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0d121b">
 <title>河畔德州 · 好友牌桌</title>
@@ -10,8 +10,9 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="peerjs.min.js"></script>
 <script defer src="game.js"></script>
-<script defer src="room.js"></script>
-<script defer src="app.js"></script>
+<script defer src="relay.js?v=2"></script>
+<script defer src="room.js?v=2"></script>
+<script defer src="app.js?v=2"></script>
 </head>
 <body>
 <header><div class="bar">
