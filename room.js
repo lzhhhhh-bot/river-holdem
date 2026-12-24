@@ -203,6 +203,7 @@ const Room = (() => {
   }
   function update(until=0){
     clearTimeout(timer);deadline=0;
+    if(game.brief)Poker.trySpecial(game);
     const p=game.players[game.turn];
     if(game.tournament?.waiting.length){
       deadline=until||Date.now()+Poker.REBUY_MS;
@@ -275,6 +276,10 @@ const Room = (() => {
     const p=game.players.find(p=>p.id===id);
     if(!p||!p.online||!msg)return;
     if(resume&&msg.type!=='leave')return;
+    if(msg.type==='readySpecial'){
+      if(Poker.confirmSpecial(game,id,msg.hand))update();
+      return;
+    }
     if(msg.type==='show'){
       if(Poker.showCards(game,p,msg.hand,msg.mask))broadcast();
       return;
@@ -422,6 +427,7 @@ const Room = (() => {
           resume.waiting.delete(id);
           if(!resume.waiting.size)return finishResume();
         }else Poker.log(game,p.name+(msg.reconnect?' · 重连':game.tournament&&!p.playing&&p.stack?' · 下一手参赛':' · 入座'));
+        if(game.brief&&!resume)return update();
         broadcast();
       }
     });

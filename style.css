@@ -400,3 +400,26 @@ dialog .fun-tip{text-align:center;font-size:12px;color:var(--muted);margin:14px 
  .meta .mode{padding:4px}
  .props,.quips{gap:5px}
 }
+#brief:not([hidden]){position:absolute;inset:0;z-index:18;display:grid;place-items:center;background:#08131ade;backdrop-filter:blur(4px);border-radius:20px;overflow:auto}
+#brief section{width:min(94%,460px);padding:clamp(14px,4cqw,27px);background:radial-gradient(ellipse at 50% 0,#214942,#10232a 68%);border-radius:18px;border:1px solid #ad935c;box-shadow:inset 0 0 0 5px #07161c44,0 12px 40px #0005}
+#brief .edition,#brief footer{text-align:center;color:var(--gold);letter-spacing:2px;font-size:12px}
+#brief h2{justify-content:center;color:#fff1c9;font-size:clamp(24px,6cqw,32px);margin:6px 0 10px;letter-spacing:4px}
+#brief p{margin:0 auto 15px;line-height:1.7;color:#d6e6e5;font-size:14px}
+#brief footer{margin-top:16px;letter-spacing:0;color:#bcd3d6}
+.roster{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.roster span{display:flex;align-items:center;gap:5px;padding:6px;background:#0812198c;border-radius:8px;font-size:13px;min-width:0}
+.roster b{flex:1;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.roster .face{width:24px;height:24px;border-radius:50%;flex:none}
+.roster small{color:var(--gold);font-size:11px}
+.roster .agreed small{color:var(--green)}
+.phase.special-phase{letter-spacing:1px;color:#ffe4ad}
+.phase.special-phase:before,.phase.special-phase:after{width:12px}
+.arena .board.two-rivers{--card:clamp(26px,6.3cqw,58px);gap:4px}
+.two-rivers .card:nth-child(n+5){outline:2px solid var(--gold)}
+.two-rivers .card:last-child{outline-color:var(--green)}
+@media(max-width:650px){
+ .arena .board.two-rivers{--card:clamp(23px,9.5cqw,40px)}
+ #brief p{font-size:13px}
+ .roster span{font-size:12px;gap:3px;padding:5px}
+ .roster .face{width:20px;height:20px}
+}

@@ -68,7 +68,7 @@ const TableFun=(()=>{
   }
   function canShow(){
     const p=mine();
-    return G.fun&&!G.running&&p?.playing&&!p.reveal&&p.shown!==3&&p.cards.length===2;
+    return G.fun&&!G.running&&!G.brief&&p?.playing&&!p.reveal&&p.shown!==3&&p.cards.length===2;
   }
   function reveal(){
     const p=mine();
