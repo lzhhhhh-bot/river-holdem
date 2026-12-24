@@ -111,6 +111,7 @@ function social(){
   const deputy=G.players.find(p=>p.id===G.standbyId);
   return '<h2>'+icon('friends')+'好友锦标赛<small>'+(t?t.done?'已结束':t.entries.filter(e=>!e.place&&!e.quit).length+' 人在赛':G.players.length+' / '+Poker.LIMIT+' 席')+'</small></h2>'+
     '<div class="roomcode">房间号 <b>'+code+'</b>'+btn('code',icon('copy'),'','aria-label="复制房间号"')+'</div>'+
+    (mode==='guest'?'<div class="viewers network">'+esc(Room.network())+'</div>':'')+
     (deputy?'<small>备用房主 · '+esc(deputy.name)+'　同步完整牌局</small>':'')+
     (G.viewers?.length?'<div class="viewers">观战 '+G.viewers.length+' 人 · '+G.viewers.map(esc).join('、')+'</div>':'')+
     '<div class="pair">'+(t?.done?'':btn('invite',icon('copy')+'邀请好友','gold'))+
@@ -336,7 +337,8 @@ async function copy(s){
 function leave(){tab='board';closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
 Voice.init(micIcon,note,sound);
 Room.init({show:paint,note,fun:TableFun.play,voiceCapable:Voice.capable,voiceStop:Voice.stop,signal:Voice.signal,
-  ready:route=>{closeModal();tab='board';pendingAction=null;G=null;note(route==='你已接任房主'||route==='牌桌已恢复'?route:route?'已连接好友桌 · '+route:'房间已创建')},
+  network:text=>{for(const el of document.querySelectorAll('.network'))el.textContent=text},
+  ready:(route,restored)=>{closeModal();tab='board';pendingAction=null;G=null;note(restored?'已恢复对局 · '+route:route==='你已接任房主'||route==='牌桌已恢复'?route:route?'已连接好友桌 · '+route:'房间已创建')},
   busy:text=>popup('busy','好友联机','<p>'+text+'</p>'+btn('cancel','取消','wide'),false),
   fail:(s,retry,watch)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry',watch?'重新观战':'重新连接','gold wide','data-code="'+esc(retry)+'"'+(watch?' data-watch="1"':'')):''),false)
 });

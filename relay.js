@@ -83,17 +83,19 @@ const Relay=(()=>{
     };
     return channel;
   }
-  function start(code,host,ready,connected){
+  function start(code,host,ready,connected,rejoining=false){
     let ended=false;
     const clients=[];
     function end(except){
-      for(const item of clients)if(item.selected!==except||!except)item.dispose();
+      for(const item of [...clients])if(item.selected!==except||!except)item.dispose();
       if(!except)ended=true;
     }
-    async function run(){
+    async function run(keep){
       const [mqtt,{key,name}]=await Promise.all([library(),lobby(code)]);
-      if(ended)return;
+      if(ended||keep&&!keep.open)return;
+      if(keep)end(keep);
       for(const server of servers){
+        if(keep&&clients.some(item=>item.selected===keep&&item.server===server))continue;
         const c=mqtt.connect(server,{clean:true,keepalive:20,connectTimeout:14000,reconnectPeriod:host?4500:0,
           resubscribe:false,timerVariant:'native',queueQoSZero:false,clientId:'rv'+hex(random(9))});
         let closed=false,helloTimer,local;
@@ -112,8 +114,9 @@ const Relay=(()=>{
           for(const route of routes.values())route.close(false);
           routes.clear();
         };
-        const item={dispose(){
+        const item={server,dispose(){
           if(closed)return;closed=true;clear();c.end(true);
+          const i=clients.indexOf(item);if(i>=0)clients.splice(i,1);
         }};
         clients.push(item);
         c.on('close',clear);
@@ -126,7 +129,7 @@ const Relay=(()=>{
             const hello=await seal(key,'hello'+sid,local.pub);
             if(closed)return;
             send('q'+sid,hello);
-            helloTimer=setInterval(()=>send('q'+sid,hello),2200);
+            helloTimer=setInterval(()=>send('q'+sid,hello),rejoining?950:2200);
           }catch{item.dispose()}
         }));
         async function receive(t,buf){
@@ -161,7 +164,7 @@ const Relay=(()=>{
       }
     }
     if(window.crypto?.subtle&&window.WebSocket)run().catch(()=>{});
-    return {stop:end};
+    return {stop:end,refill:keep=>run(keep).catch(()=>{})};
   }
   // Independent of a player's game transport. Only the host and its designated
   // standby use this ephemeral topic. No cards, names or seat credentials here.
