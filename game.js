@@ -3,6 +3,63 @@ const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
   const REBUY_MS=30000,blindSteps=[5,10,15,25,40,60,100,150,250,400,600,1000];
   const ranks='23456789TJQKA', suits='♠♥♣♦';
+  const PROPS=['鸡蛋','西红柿','拖鞋','鲜花'];
+  const QUIPS=['你有东西吗？','再想想？','谢谢老板！','就这？','有本事全下！','跟得起吗？','你是真敢啊！','河牌救我！'];
+  const FUN_CD=1800;
+  // Titles only use public actions, public showdowns and voluntary two-card reveals.
+  const titles=[
+    ['忍者神龟','最长连续弃牌，至少 10 手',s=>s.streak>=10?s.streak:0],
+    ['空城计大师','加注赢下未摊牌的底池，亮两张证实只有高牌',s=>s.bluffs],
+    ['河牌亲儿子','转牌落后，河牌反超赢池次数最多',s=>s.rivers],
+    ['大冤种','转牌领先，河牌被反超落空最多',s=>s.beaten],
+    ['赌场泥头车','淘汰对手最多',s=>s.kos],
+    ['祖安全推王','主动全下次数最多',s=>s.shoves],
+    ['散财童子','本场第一个补分',s=>s.first],
+    ['皇家缩头龟','参赛至少 3 手，弃牌率最高',s=>s.hands>=3?s.folds/s.hands:0],
+    ['天选之人','公开摊牌中打出最强牌型',s=>s.best],
+    ['慈善赌王','累计净亏损最多',s=>-s.net]
+  ];
+  function awards(t){
+    return titles.map(([, ,score])=>{
+      let high=0,holder=null;
+      for(const e of t.entries){
+        const value=score(e.stats||{});
+        if(value>high){high=value;holder=e.id}
+      }
+      return holder;
+    });
+  }
+  function stats(g,p){
+    const entry=g.tournament.entries.find(e=>e.id===p.id);
+    return entry.stats??={hands:0,folds:0,run:0,streak:0,net:0,shoves:0,kos:0,rivers:0,beaten:0,bluffs:0,best:0};
+  }
+  function recordHand(g,alive,ranking){
+    const turn=new Map();
+    if(alive.length>1&&g.board.length===5){
+      for(const p of alive)turn.set(p,best([...p.cards,...g.board.slice(0,4)]));
+    }
+    const lead=Math.max(...turn.values()),final=Math.max(...ranking.values());
+    for(const p of g.players){
+      if(!p.playing)continue;
+      const s=stats(g,p);
+      s.hands++;s.net+=p.delta;
+      if(p.shove)s.shoves++;
+      if(p.fold){s.folds++;s.run++}else s.run=0;
+      s.streak=Math.max(s.streak,s.run);
+      if(!p.reveal)continue;
+      s.best=Math.max(s.best,ranking.get(p));
+      if(turn.get(p)<lead&&ranking.get(p)===final&&p.win)s.rivers++;
+      if(turn.get(p)===lead&&ranking.get(p)<final&&!p.win)s.beaten++;
+    }
+  }
+  function showCards(g,p,hand,mask){
+    if(g.running||hand!==g.hand||!p?.playing||!p.online||p.departed||p.reveal||p.cards.length!==2)return false;
+    if(![1,2,3].includes(mask)||(p.shown&mask)===mask)return false;
+    p.shown|=mask;
+    log(g,p.name+' · 亮牌 '+p.cards.filter((_,i)=>p.shown&(1<<i)).join(' '));
+    if(g.tournament&&p.shown===3&&p.win&&p.raised&&g.board.length>=3&&best([...p.cards,...g.board])<15**5)stats(g,p).bluffs++;
+    return true;
+  }
   const names=['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺','皇家同花顺'];
   function rand(n){
     const buf=new Uint32Array(1), limit=4294967296-4294967296%n;
@@ -62,6 +119,7 @@ const Poker = (() => {
     if(!canBuy(g,p))return false;
     p.stack=BUY;p.bought+=BUY;p.tag='已补分';
     if(g.tournament){
+      if(!g.tournament.entries.some(e=>e.rebought))stats(g,p).first=1;
       g.tournament.total+=BUY;
       g.tournament.entries.find(e=>e.id===p.id).rebought=true;
       standings(g);
@@ -93,6 +151,10 @@ const Poker = (() => {
       e.place=rank+1+ahead.length;
       const p=seatOf(e);
       if(p)p.tag='观战';
+      if(!e.quit&&p?.bustedBy){
+        const winner=t.entries.find(q=>q.id===p.bustedBy);
+        if(winner?.stats)winner.stats.kos++;
+      }
       log(g,e.name+' · '+(e.quit?'退赛':'淘汰')+' · 第 '+e.place+' 名');
     }
     if(rank>1)return;
@@ -203,6 +265,7 @@ const Poker = (() => {
     g.price=big;g.raise=big;g.revision++;
     for(const p of g.players){
       p.playing=ready.includes(p);p.cards=[];p.fold=false;p.bet=p.total=p.delta=0;p.last=null;p.reveal=false;p.win=0;
+      p.shown=0;p.shove=0;p.raised=false;p.bustedBy=null;
       p.tag=p.playing?'':!p.online?'离线':g.singleRebuy?'观战':'待补分';p.handName='';
     }
     g.dealer=after(g,g.dealer,p=>p.playing);
@@ -230,9 +293,11 @@ const Poker = (() => {
     else if(type==='call'){
       pay(g,p,o.call);p.tag=!p.stack?'全下':o.call?'跟注':'过牌';
     }else if(type==='raise'&&o.raise&&Number.isSafeInteger(target)&&target>=o.min&&target<=o.max){
+      p.raised=true;
       pay(g,p,target-p.bet);p.tag=!p.stack?'全下':g.price?'加注':'下注';
       g.raise=Math.max(g.raise,target-g.price);g.price=target;
     }else return false;
+    if(!p.stack&&!p.fold)p.shove=p.total;
     p.last=g.price;g.revision++;
     log(g,p.name+' · '+p.tag+(['弃牌','过牌'].includes(p.tag)?'':' '+p.bet));
     advance(g,g.turn);return true;
@@ -270,6 +335,7 @@ const Poker = (() => {
       const winners=eligible.filter(p=>ranking.get(p)===high);
       const pos=p=>(g.players.indexOf(p)-g.dealer-1+g.players.length)%g.players.length;
       winners.sort((a,b)=>pos(a)-pos(b));
+      for(const p of eligible)if(!p.stack&&!winners.includes(p))p.bustedBy=winners[0].id;
       winners.forEach((p,i)=>{p.win+=Math.floor(amount/winners.length)+(i<amount%winners.length?1:0)});
     }
     if(g.bonus)award(alive,g.bonus);
@@ -296,6 +362,7 @@ const Poker = (() => {
       if(p.win){p.wins++;g.results.push({name:p.name,amount:p.win,kind:p.handName});log(g,p.name+' · 赢得 '+p.win+' 分')}
       if(active(p))p.tag=p.handName;
     }
+    if(g.tournament)recordHand(g,alive,ranking);
     g.history.unshift({hand:g.hand,results:g.results,scores:g.players.filter(p=>p.playing).map(p=>({name:p.name,delta:p.delta}))});
     g.history.length=Math.min(30,g.history.length);
     g.turn=-1;g.running=false;g.phase='本手结算';delete g.deck;
@@ -304,11 +371,12 @@ const Poker = (() => {
   }
   function view(g,id){
     const {deck,...v}=g;
-    if(g.tournament)v.tournament={...g.tournament,entries:g.tournament.entries.map(e=>({...e})),waiting:g.tournament.waiting.slice()};
+    if(g.tournament)v.tournament={...g.tournament,awards:awards(g.tournament),entries:g.tournament.entries.map(({stats,...e})=>e),waiting:g.tournament.waiting.slice()};
     const visible=g.players.filter(p=>!p.departed);
     return {...v,turn:visible.indexOf(g.players[g.turn]),dealer:visible.indexOf(g.players[g.dealer]),
-      players:visible.map(p=>({...p,cards:p.id===id||p.reveal?p.cards:p.cards.map(()=>null)}))};
+      players:visible.map(p=>({...p,cards:p.cards.map((c,i)=>p.id===id||p.reveal||(!g.running&&(p.shown&(1<<i)))?c:null)}))};
   }
-  return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate};
+  return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate,
+    PROPS,QUIPS,FUN_CD,titles,showCards};
 })();
 if(typeof module!=='undefined')module.exports=Poker;

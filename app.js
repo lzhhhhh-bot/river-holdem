@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const icons={
+ talk:'<path d="M5 3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-6 4v-4a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z"/><path d="M8 11q4 5 8 0M8 8h.1M16 8h.1"/>',
  mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
  micOff:'<path d="M9 5a3 3 0 0 1 6 0v6M9 10v2a3 3 0 0 0 4 3M5 10v2a7 7 0 0 0 11 6m3-4v-4M12 19v3m-4 0h8M3 3l18 18"/>',
  help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.4 2.65Q12 12.4 12 14m0 3h.01"/>',
@@ -43,9 +44,9 @@ function face(i){
     '<g fill="'+w+'"><ellipse cx="21" cy="33" rx="2.6" ry="3.8"/><ellipse cx="43" cy="33" rx="2.6" ry="3.8"/></g>'+
     (i===4?'<path fill="#f39f45" d="M24 40h16l-8 8z"/>':'<path fill="#241e28" d="M27 42q5-3 10 0l-5 6z"/><path stroke="#241e28" fill="none" stroke-width="1.6" d="M32 46q-2 5-6 2m6-2q2 5 6 2"/>')+'</svg>';
 }
-function card(c){
+function card(c,shown=false){
   if(!c)return '<div class="card back"></div>';
-  return '<div class="card '+('♦♥'.includes(c[1])?'red':'')+'"><b>'+(c[0]==='T'?'10':esc(c[0]))+'</b><small>'+esc(c[1])+'</small><em>'+esc(c[1])+'</em></div>';
+  return '<div class="card '+(shown===true?'public ':'')+('♦♥'.includes(c[1])?'red':'')+'"><b>'+(c[0]==='T'?'10':esc(c[0]))+'</b><small>'+esc(c[1])+'</small><em>'+esc(c[1])+'</em></div>';
 }
 let G,myID,mode,code,deadline,tab='board',modal='',name='小狐狸',sound=true,audio,toastTimer;
 try{name=Room.clean(localStorage.getItem('river-name'))||name;sound=localStorage.getItem('river-mute')!=='1'}catch{}
@@ -81,6 +82,7 @@ const turn=()=>G.players[G.turn];
 let pendingAction=null;
 const myTurn=()=>turn()?.id===myID&&!pendingAction;
 const canFoldEarly=()=>G.earlyFold&&!pendingAction&&!myTurn()&&Poker.canFold(G,mine());
+const watching=()=>net()&&!mine();
 const net=()=>mode!=='practice';
 function roomURL(id=''){
   const u=new URL(location.href);
@@ -110,8 +112,9 @@ function social(){
   return '<h2>'+icon('friends')+'好友锦标赛<small>'+(t?t.done?'已结束':t.entries.filter(e=>!e.place&&!e.quit).length+' 人在赛':G.players.length+' / '+Poker.LIMIT+' 席')+'</small></h2>'+
     '<div class="roomcode">房间号 <b>'+code+'</b>'+btn('code',icon('copy'),'','aria-label="复制房间号"')+'</div>'+
     (deputy?'<small>备用房主 · '+esc(deputy.name)+'　同步完整牌局</small>':'')+
+    (G.viewers?.length?'<div class="viewers">观战 '+G.viewers.length+' 人 · '+G.viewers.map(esc).join('、')+'</div>':'')+
     '<div class="pair">'+(t?.done?'':btn('invite',icon('copy')+'邀请好友','gold'))+
-    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+btn('leave','离开房间')+'</div>';
+    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+btn('leave',watching()?'退出观战':'离开房间')+'</div>';
 }
 function tournamentBoard(){
   const t=G.tournament;
@@ -134,10 +137,12 @@ function podium(){
   const t=G.tournament,champ=t.entries.find(e=>e.id===t.champion);
   popup('podium','锦标赛结算','<div class="trophy">'+icon('cup')+'<b>'+(champ?'冠军 · '+esc(champ.name):'比赛结束')+'</b>'+
     (champ?'<span>赢得全部 '+t.total+' 筹码</span>':'')+'</div>'+tournamentBoard()+
-    (mode==='host'?btn('reset','筹备下一场','gold wide'):btn('close','返回牌桌','wide')));
+    (G.fun?btn('medals','查看本场称号','wide'):'')+(mode==='host'?btn('reset','筹备下一场','gold wide'):btn('close','返回牌桌','wide')));
 }
 function ledger(){
   let html='<div class="tabs">'+btn('board',icon('cup')+'计分板',tab==='board'?'chosen':'')+btn('events',icon('list')+'牌局记录',tab==='events'?'chosen':'')+'</div>';
+  if(G.fun)html='<div class="tabs trio">'+btn('board','排名',tab==='board'?'chosen':'')+btn('events','记录',tab==='events'?'chosen':'')+btn('medals',icon('cup')+'称号',tab==='medals'?'chosen':'')+'</div>';
+  if(tab==='medals')return html+TableFun.medals();
   if(tab==='board'){
     if(G.tournament)return html+tournamentBoard();
     const netScore=p=>p.stack+(G.running?p.total:0)-p.bought;
@@ -150,7 +155,7 @@ function ledger(){
         (mode==='host'&&p.id!==myID?btn('remove','踢出','','data-id="'+esc(p.id)+'" aria-label="踢出'+esc(p.name)+'"'):'')+
         '</span><span>'+p.stack+'</span><strong class="'+(score>0?'gain':score<0?'loss':'')+'">'+signed(score)+'</strong></div>';
     }
-    html+='</div><p class="foot">'+(G.singleRebuy?'初始 1000 分 · 每人限补 1000 分一次<br>我的补分机会 '+(mine().bought===Poker.BUY?'1 / 1':'0 / 1'):'净分按已结算的牌局累计 · 初始 1000 分')+'</p>';
+    html+='</div><p class="foot">'+(watching()?'正在观战 · 不占比赛座位':G.singleRebuy?'初始 1000 分 · 每人限补 1000 分一次<br>我的补分机会 '+(mine().bought===Poker.BUY?'1 / 1':'0 / 1'):'净分按已结算的牌局累计 · 初始 1000 分')+'</p>';
   }else{
     html+='<div class="events">'+(G.log.length?'<h4>第 '+G.hand+' 手</h4>'+G.log.map(s=>'<div>'+esc(s)+'</div>').join(''):'等候开局');
     for(const h of G.history)html+='<h4>第 '+h.hand+' 手 · 结算</h4>'+h.scores.map(p=>'<div>'+esc(p.name)+'<strong class="'+(p.delta>0?'gain':'loss')+'">'+signed(p.delta)+'</strong></div>').join('');
@@ -159,7 +164,7 @@ function ledger(){
   return html;
 }
 function players(){
-  const index=G.players.indexOf(mine()),list=G.players.slice(index).concat(G.players.slice(0,index));
+  const index=Math.max(0,G.players.indexOf(mine())),list=G.players.slice(index).concat(G.players.slice(0,index));
   const spots=[[],['bottom'],['bottom','top'],['bottom','left','right'],['bottom','left','top','right'],['bottom','left','tl','tr','right'],['bottom','ll','ul','top','ur','lr']];
   const dense=list.length>6;
   if(dense){
@@ -168,13 +173,15 @@ function players(){
   }
   $('.arena').classList.toggle('dense',dense);
   return list.map((p,i)=>{
-    const mine=i===0,now=turn()===p,d=G.players[G.dealer]===p;
+    const mine=p.id===myID,now=turn()===p,d=G.players[G.dealer]===p;
+    const title=TableFun.title(p.id);
     let text=!p.online?'离线':now?'思考中':p.fold?'已弃牌':p.playing&&!G.running?signed(p.delta):p.tag;
     const wager=G.running&&p.bet>0;
     if(dense&&wager&&!mine)text=(text||'已下')+' '+p.bet;
-    return '<div class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold?' folded':'')+(p.win?' winner':'')+'">'+
-    (p.cards.length&&!p.fold?'<div class="hand '+(p.cards[0]?'open':'')+'">'+p.cards.map(card).join('')+'</div>':'')+
-    '<div class="plate">'+face(p.icon)+'<div><b>'+esc(p.name)+(mine?' · 我':'')+'</b><span>'+chip+p.stack+'</span></div>'+
+    return '<div data-player="'+esc(p.id)+'" class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold&&!p.shown?' folded':'')+(p.win?' winner':'')+'">'+
+    (p.cards.length&&(!p.fold||p.shown)?'<div class="hand '+(p.cards.some(Boolean)?'open':'')+'">'+p.cards.map((c,j)=>card(c,!!(p.shown&(1<<j)))).join('')+'</div>':'')+
+    '<div class="plate">'+face(p.icon)+'<div><b>'+esc(p.name)+(mine?' · 我':'')+'</b><span>'+chip+p.stack+'</span>'+(title?'<small class="byname">'+title+'</small>':'')+'</div>'+
+    (G.fun&&p.online&&!watching()?btn('fun','','seat-hit','data-id="'+esc(p.id)+'" aria-label="与'+esc(p.name)+'互动"'):'')+
     (d?'<i class="dealer">D</i>':'')+(p.online&&p.mic?'<i class="live-mic" title="已开麦" aria-label="已开麦">'+icon('mic')+'</i>':'')+'</div>'+
     (text?'<div class="tag">'+esc(text)+'</div>':'')+
     (wager&&(!dense||mine)?'<div class="wager">'+chip+p.bet+'</div>':'')+'</div>';
@@ -190,6 +197,7 @@ function controls(){
   const p=mine();
   const t=G.tournament;
   if(t?.done)return '<div class="finish"><b>锦标赛结束</b>'+btn('podium','查看排名','gold')+'</div>';
+  if(!p)return '<div class="finish"><div><b>正在观战</b><small>'+(G.running?'等待 '+esc(turn().name)+' 行动 <span id="clock"></span>':'只看公开牌 · 不占比赛座位')+'</small></div>'+btn('sit',G.players.length>=Poker.LIMIT?'座位已满':'入座参赛','gold',G.players.length>=Poker.LIMIT?'disabled':'')+'</div>';
   if(t?.waiting.length){
     const buy=Poker.canBuy(G,p);
     return '<div class="finish"><div><b>'+(buy?'最后一次补分机会':'等待 '+t.waiting.length+' 人决定补分')+'</b>'+
@@ -221,8 +229,9 @@ function clock(){
 }
 setInterval(clock,250);
 function paint(g,id,m,c,time){
+  const previous=G;
   const finished=g.tournament?.done&&!G?.tournament?.done;
-  const changed=mode!==m||code!==c||G?.hand!==g.hand;
+  const changed=mode!==m||code!==c||G?.hand!==g.hand||myID!==id;
   const moved=changed||G?.revision!==g.revision;
   const folded=g.players.find(p=>p.id===id)?.fold;
   const foldChanged=changed||folded!==mine()?.fold;
@@ -230,19 +239,20 @@ function paint(g,id,m,c,time){
   G=g;myID=id;mode=m;code=c;deadline=time;
   if(changed&&net()){
     if(readRoom(location.hash)!==code)history.replaceState(null,'',roomURL(code));
-    try{localStorage.setItem('river-last-room',code)}catch{}
+    if(!watching())try{localStorage.setItem('river-last-room',code)}catch{}
   }
   if(net())Voice.sync(g,id);
   if(moved&&modal==='raise')closeModal();
   if((modal==='buy'||modal==='decline')&&(changed||!Poker.canBuy(G,mine())))closeModal();
   if(modal==='podium'&&!g.tournament?.done)closeModal();
   if(moved)ding(myTurn()||!g.running);
-  $('#mode').textContent=g.singleRebuy?'锦标赛':net()?'好友桌':'单人练习';
+  $('#mode').textContent=watching()?'观战':g.singleRebuy?'锦标赛':net()?'好友桌':'单人练习';
   $('#blinds').textContent=(g.sb||5)+' / '+(g.sb||5)*2;
   $('#round').textContent=g.hand?'第 '+g.hand+' 手':'等待开局';
   $('#friends').textContent=net()?code:'好友联机';
   $('#center').innerHTML=center();$('#seats').innerHTML=players();
-  if(moved||foldChanged||!G.running)$('#controls').innerHTML=controls();
+  if(moved||foldChanged||!G.running||watching())$('#controls').innerHTML=controls();
+  TableFun.sync(previous,changed);
   if(net()||!$('#social').children.length||changed)$('#social').innerHTML=social();
   $('#ledger').innerHTML=ledger();
   if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();
@@ -294,7 +304,7 @@ function join(prefill=''){
   if(name==='小狐狸')name='牌友'+(100+Poker.rand(900));
   popup('join','加入房间','<label>你的昵称<input id="nickname" maxlength="10" value="'+esc(name)+'"></label>'+
     '<label>房间号<input autocapitalize="characters" id="roomInput" value="'+esc(prefill)+'" maxlength="6" placeholder="输入 6 位房间号"></label>'+
-    btn('connect','加入牌桌','gold wide'));
+    '<div class="pair">'+btn('watch','只看牌')+btn('connect','加入牌桌','gold')+'</div>');
   $('#dialogBody #nickname').oninput=e=>name=e.target.value;
   $('#roomInput').focus();
 }
@@ -302,24 +312,26 @@ async function copy(s){
   try{await navigator.clipboard.writeText(s);note('已复制到剪贴板')}
   catch{popup('copy','长按复制','<input readonly value="'+esc(s)+'">');$('#dialogBody input').select()}
 }
-function leave(){closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
+function leave(){tab='board';closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
 Voice.init(micIcon,note,sound);
-Room.init({show:paint,note,voiceCapable:Voice.capable,voiceStop:Voice.stop,signal:Voice.signal,
+Room.init({show:paint,note,fun:TableFun.play,voiceCapable:Voice.capable,voiceStop:Voice.stop,signal:Voice.signal,
   ready:route=>{closeModal();tab='board';pendingAction=null;G=null;note(route==='你已接任房主'||route==='牌桌已恢复'?route:route?'已连接好友桌 · '+route:'房间已创建')},
   busy:text=>popup('busy','好友联机','<p>'+text+'</p>'+btn('cancel','取消','wide'),false),
-  fail:(s,retry)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry','重新连接','gold wide','data-code="'+esc(retry)+'"'):''),false)
+  fail:(s,retry,watch)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry',watch?'重新观战':'重新连接','gold wide','data-code="'+esc(retry)+'"'+(watch?' data-watch="1"':'')):''),false)
 });
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-go]');if(!b)return;
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}
   switch(b.dataset.go){
+    case 'fun':case 'throw':case 'quip':case 'reveal':case 'showCards':TableFun.click(b);break;
+    case 'sit':if(watching())Room.send({type:'sit'});break;
     case 'mic':Voice.toggle();break;
     case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。全下动画跟随声音开关和设备的减少动态效果设置。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
-    case 'board':case 'events':tab=b.dataset.go;$('#ledger').innerHTML=ledger();if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();break;
+    case 'board':case 'events':case 'medals':tab=b.dataset.go;$('#ledger').innerHTML=ledger();if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();else if(modal==='podium')popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
     case 'create':Room.connect(nick());break;
     case 'returnSeat':{
       const id=recentRoom();
@@ -328,16 +340,18 @@ document.addEventListener('click',e=>{
       break;
     }
     case 'join':join();break;
-    case 'connect':{
+    case 'watch':case 'connect':{
       let id=$('#roomInput').value.trim().toUpperCase();
       if(!/^[A-Z2-9]{6}$/.test(id)){note('请输入 6 位房间号');break}
-      history.replaceState(null,'',roomURL(id));Room.connect(nick(),id);break;
+      history.replaceState(null,'',roomURL(id));
+      if(b.dataset.go==='watch')Room.watch(nick(),id);else Room.connect(nick(),id);
+      break;
     }
     case 'code':copy(code);break;
     case 'invite':copy(invitation());break;
-    case 'leave':popup('leave','离开房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。想稍后回来，请直接关闭网页。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p>'+btn('cancel','确定离开','wide'));break;
+    case 'leave':if(watching()){Room.leave();leave();break}popup('leave','离开房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。想稍后回来，请直接关闭网页。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p>'+btn('cancel','确定离开','wide'));break;
     case 'editRoom':leave();join(b.dataset.code);break;
-    case 'retry':Room.connect(nick(),b.dataset.code);break;
+    case 'retry':if(b.dataset.watch)Room.watch(nick(),b.dataset.code);else Room.connect(nick(),b.dataset.code);break;
     case 'cancel':
       if(modal==='leave'){
         if(recentRoom()===code)try{localStorage.removeItem('river-last-room')}catch{}
