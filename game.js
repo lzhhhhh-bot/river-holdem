@@ -1,7 +1,7 @@
 'use strict';
 const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
-  const REBUY_MS=30000,blindSteps=[5,10,15,25,40,60,100,150,250,400,600,1000];
+  const REBUY_MS=30000,MEDIAN_BB=100,SHORT_BB=25;
   const OPEN_HANDS=3,OPEN_CAP=200,SHORT_STACK=200,SHOVE_LOCK=2;
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const PROPS=['鸡蛋','西红柿','拖鞋','鲜花','烟花','锦鲤'];
@@ -283,10 +283,23 @@ const Poker = (() => {
     const x=Math.min(p.stack,amount);
     p.stack-=x;p.bet+=x;p.total+=x;g.pot+=x;
   }
+  // Lock the stakes before posting. Both the inter-hand preview and the host
+  // use the same eligible stacks, including seats held during reconnection.
+  function smallBlind(g){
+    if(!g.singleRebuy)return SB;
+    if(g.running||g.tournament?.done||g.tournament?.waiting.length)return g.sb||SB;
+    const stacks=g.players.filter(p=>!p.departed&&p.stack>0&&(p.online||g.tournament))
+      .map(p=>p.stack).sort((a,b)=>a-b);
+    if(stacks.length<2)return g.sb||SB;
+    const mid=Math.floor(stacks.length/2);
+    const median=stacks.length%2?stacks[mid]:(stacks[mid-1]+stacks[mid])/2;
+    // Integer 1:2 blinds. The 1/2 floor takes precedence below 50 chips.
+    return Math.max(1,Math.min(Math.round(median/(2*MEDIAN_BB)),Math.floor(stacks[0]/(2*SHORT_BB))));
+  }
   function start(g){
     // A disconnected entrant keeps their seat and continues to pay blinds.
     // A lone online player cannot deal hands against an empty table.
-    const ready=g.players.filter(p=>(p.online||g.tournament)&&p.stack>0);
+    const ready=g.players.filter(p=>!p.departed&&(p.online||g.tournament)&&p.stack>0);
     if(g.running||ready.filter(p=>p.online).length<2||g.tournament?.done||g.tournament?.waiting.length)return false;
     if(g.singleRebuy){
       if(!g.tournament&&g.players.some(p=>!p.online&&p.stack))return false;
@@ -295,7 +308,7 @@ const Poker = (() => {
         g.tournament.entries.find(e=>e.id===p.id).before=p.stack;
         p.deals=(p.deals||0)+1;
       }
-      g.sb=blindSteps[Math.min(blindSteps.length-1,Math.floor(g.hand/6))];
+      g.sb=smallBlind(g);
     }
     const small=g.sb||SB,big=small*2;
     g.deck=shuffle();g.board=[];g.hand++;g.running=true;g.phase='翻牌前';g.pot=0;g.results=[];g.log=[];
@@ -436,6 +449,6 @@ const Poker = (() => {
       players:visible.map(p=>({...p,cards:p.cards.map((c,i)=>p.id===id||p.reveal||(!g.running&&(p.shown&(1<<i)))?c:null)}))};
   }
   return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate,
-    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS,limits,OPEN_HANDS,OPEN_CAP,SHORT_STACK};
+    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS,limits,OPEN_HANDS,OPEN_CAP,SHORT_STACK,smallBlind};
 })();
 if(typeof module!=='undefined')module.exports=Poker;
