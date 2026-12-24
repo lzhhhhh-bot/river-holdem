@@ -40,8 +40,17 @@ const Poker = (() => {
   function seat(g,id,name,bot=false){
     const seated=g.players.filter(p=>!p.departed);
     if(seated.length>=LIMIT||g.players.some(p=>p.id===id))return false;
+    const t=g.tournament,returning=t?.entries.find(e=>e.id===id);
+    if(t?.done&&!returning)return false;
+    if(t&&!returning){
+      // A late entrant ranks ahead of past eliminations, including tied groups.
+      for(const e of t.entries)if(e.place)e.place++;
+      t.entries.push({id,name,before:BUY});
+      t.total+=BUY;
+    }
     let icon=0;while(seated.some(p=>p.icon===icon))icon++;
-    g.players.push({id,name,bot,icon,online:true,stack:BUY,bought:BUY,bet:0,total:0,delta:0,win:0,cards:[],playing:false,fold:false,tag:g.running?'下手入座':'已入座',wins:0});
+    // Reconnecting live players reuse their existing seat. A vacated entrant can only watch.
+    g.players.push({id,name,bot,icon,online:true,stack:returning?0:BUY,bought:returning?.rebought?2*BUY:BUY,bet:0,total:0,delta:0,win:0,cards:[],playing:false,fold:false,tag:returning?'观战':t||g.running?'下一手参赛':'已入座',wins:0});
     return true;
   }
   // The initial buy-in is already in bought. Rebuying must never erase a loss.

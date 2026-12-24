@@ -110,7 +110,8 @@ function social(){
   return '<h2>'+icon('friends')+'好友锦标赛<small>'+(t?t.done?'已结束':t.entries.filter(e=>!e.place&&!e.quit).length+' 人在赛':G.players.length+' / '+Poker.LIMIT+' 席')+'</small></h2>'+
     '<div class="roomcode">房间号 <b>'+code+'</b>'+btn('code',icon('copy'),'','aria-label="复制房间号"')+'</div>'+
     (deputy?'<small>备用房主 · '+esc(deputy.name)+'　同步完整牌局</small>':'')+
-    '<div class="pair">'+(t?btn('scores',icon('cup')+'比赛排名','gold'):btn('invite',icon('copy')+'邀请好友','gold'))+btn('leave','离开房间')+'</div>';
+    '<div class="pair">'+(t?.done?'':btn('invite',icon('copy')+'邀请好友','gold'))+
+    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+btn('leave','离开房间')+'</div>';
 }
 function tournamentBoard(){
   const t=G.tournament;
@@ -120,7 +121,7 @@ function tournamentBoard(){
   let html='<div class="score caption"><span>选手</span><span>筹码</span><span>补分</span></div><div class="ranking">';
   for(const e of rows){
     const p=seat(e),champ=e.id===t.champion;
-    const rank=e.place?'第'+e.place+'名':e.quit?'退赛':t.waiting.includes(e.id)?'待补':p?.online?'在赛':'离线';
+    const rank=e.place?'第'+e.place+'名':e.quit?'退赛':t.waiting.includes(e.id)?'待补':!p?.online?'离线':!p.playing&&p.stack?'待上场':'在赛';
     html+='<div class="score'+(champ?' champion':'')+'"><span><small>'+rank+'</small><b>'+esc(e.name)+'</b>'+
       (e.id===myID?'<small>我</small>':e.id===G.hostId?'<small>房主</small>':'')+
       (p&&mode==='host'&&e.id!==myID&&!t.done?btn('remove','踢出','','data-id="'+esc(e.id)+'"'):'')+
@@ -200,11 +201,12 @@ function controls(){
     const result=G.hand?G.results.map(r=>esc(r.name)+' · '+esc(r.kind)+' +'+r.amount).join(' / '):'等待好友入座';
     const buy=Poker.canBuy(G,p);
     const action=buy?btn('buy','补入 1000 分','gold'):mode==='guest'?btn('scores','查看计分'):btn('start',(G.hand?'下一手':G.singleRebuy?'开始比赛':'开始发牌')+icon('arrow'),'gold',count<2||offline?'disabled':'');
-    const status=offline?'等待掉线选手回桌':out?'本场已出局 · 观战中':!G.hand&&G.singleRebuy?'至少 2 人 · 开赛后封桌':count<2?'至少需要 2 人有筹码入座':mode==='guest'?'等待房主发牌':'已就绪 '+count+' 人';
+    const status=offline?'等待掉线选手回桌':out?'本场已出局 · 观战中':!G.hand&&G.singleRebuy?'至少 2 人 · 可中途加入':count<2?'至少需要 2 人有筹码入座':mode==='guest'?'等待房主发牌':'已就绪 '+count+' 人';
     return '<div class="finish"><div><b>'+result+'</b><small>'+
       (G.hand&&p.playing?'本手净分 '+signed(p.delta)+'　':'')+status+'</small></div>'+action+'</div>';
   }
   if(!p.playing&&out)return '<div class="finish"><b>本场已出局 · 观战中</b>'+btn('scores','查看排名')+'</div>';
+  if(!p.playing&&t)return '<div class="finish"><div><b>已入座 · 下一手参赛</b><small>初始 1000 分 · 可补分一次</small></div>'+btn('scores','查看排名')+'</div>';
   const o=Poker.options(G),enabled=myTurn(),disabled=enabled?'':'disabled';
   const early=canFoldEarly();
   let hint=enabled?'轮到你行动':!p.playing?'下一手自动入座':p.fold?'你已弃牌':!p.stack?'你已全下':'等待 '+esc(turn().name)+' 行动';
@@ -313,7 +315,7 @@ document.addEventListener('click',e=>{
   switch(b.dataset.go){
     case 'mic':Voice.toggle();break;
     case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>开赛后封桌，每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;

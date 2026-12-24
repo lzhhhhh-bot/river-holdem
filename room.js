@@ -291,14 +291,15 @@ const Room = (() => {
       if(!next){
         const prior=departures.get(seatKey);
         if(prior&&game.players.includes(prior))return reject('请等本手结算后再回来观战。');
-        if(game.tournament&&!game.tournament.entries.some(e=>e.id===prior?.id))return reject('本场锦标赛已封桌，请等房主开启新一场后再加入。');
+        const returning=prior&&game.tournament?.entries.some(e=>e.id===prior.id);
+        if(game.tournament?.done&&!returning)return reject('本场已结束，请等房主筹备下一场后加入。');
         if(game.players.some(q=>!q.departed&&q.name===name))return reject('昵称已被使用，请换一个昵称');
-        next=game.tournament?prior.id:'p'+(++serial);
+        next=returning?prior.id:'p'+(++serial);
         if(!Poker.seat(game,next,name))return reject('本桌已满，最多 '+Poker.LIMIT+' 人');
         if(prior){
           const seat=game.players[game.players.length-1];
-          seat.stack=game.tournament?0:prior.stack;seat.bought=prior.bought;seat.wins=prior.wins;
-          if(!seat.stack)seat.tag='观战';
+          if(!game.tournament)seat.stack=prior.stack;
+          seat.bought=prior.bought;seat.wins=prior.wins;
           departures.delete(seatKey);
         }
         tokens.set(seatKey,next);
@@ -313,7 +314,7 @@ const Room = (() => {
       if(resume){
         resume.waiting.delete(id);
         if(!resume.waiting.size)return finishResume();
-      }else Poker.log(game,p.name+' · 入座');
+      }else Poker.log(game,p.name+(game.tournament&&!p.playing&&p.stack?' · 下一手参赛':' · 入座'));
       broadcast();
     });
   }
