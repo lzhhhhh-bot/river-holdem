@@ -175,10 +175,12 @@ const Poker = (() => {
     p.stack-=x;p.bet+=x;p.total+=x;g.pot+=x;
   }
   function start(g){
-    const ready=g.players.filter(p=>p.online&&p.stack>0);
-    if(g.running||ready.length<2||g.tournament?.done||g.tournament?.waiting.length)return false;
+    // A disconnected entrant keeps their seat and continues to pay blinds.
+    // A lone online player cannot deal hands against an empty table.
+    const ready=g.players.filter(p=>(p.online||g.tournament)&&p.stack>0);
+    if(g.running||ready.filter(p=>p.online).length<2||g.tournament?.done||g.tournament?.waiting.length)return false;
     if(g.singleRebuy){
-      if(g.players.some(p=>!p.online&&p.stack))return false;
+      if(!g.tournament&&g.players.some(p=>!p.online&&p.stack))return false;
       g.tournament??={entries:ready.map(p=>({id:p.id,name:p.name})),waiting:[],carry:0,total:ready.length*BUY};
       for(const p of ready)g.tournament.entries.find(e=>e.id===p.id).before=p.stack;
       g.sb=blindSteps[Math.min(blindSteps.length-1,Math.floor(g.hand/6))];

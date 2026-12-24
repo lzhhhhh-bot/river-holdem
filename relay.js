@@ -163,5 +163,39 @@ const Relay=(()=>{
     if(window.crypto?.subtle&&window.WebSocket)run().catch(()=>{});
     return {stop:end};
   }
-  return {start};
+  // Independent of a player's game transport. Only the host and its designated
+  // standby use this ephemeral topic. No cards, names or seat credentials here.
+  function watch(secretCode,receive){
+    let closed=false;
+    const clients=[];
+    async function run(){
+      const [mqtt,{key,name}]=await Promise.all([library(),lobby(secretCode)]);
+      if(closed)return;
+      const topic=name+'/host';
+      for(const server of servers){
+        const c=mqtt.connect(server,{clean:true,keepalive:12,connectTimeout:9000,reconnectPeriod:3000,
+          resubscribe:false,timerVariant:'native',queueQoSZero:false,clientId:'rw'+hex(random(9))});
+        clients.push(c);
+        c.on('error',()=>{});
+        c.on('connect',()=>{if(!closed)c.subscribe(topic,{qos:0})});
+        c.on('message',async(t,bytes,packet)=>{
+          if(closed||t!==topic||packet.retain||bytes.length>512)return;
+          try{
+            const beat=await unseal(key,topic,bytes);
+            if(!closed)receive(beat);
+          }catch{}
+        });
+      }
+      return async value=>{
+        const bytes=await seal(key,topic,value);
+        for(const c of clients)if(!closed&&c.connected)c.publish(topic,bytes,{qos:0,retain:false});
+      };
+    }
+    const send=run().catch(()=>null);
+    return {
+      pulse:value=>send.then(fn=>{if(fn&&!closed)return fn(value)}).catch(()=>{}),
+      stop(){closed=true;for(const c of clients)c.end(true)}
+    };
+  }
+  return {start,watch};
 })();
