@@ -65,8 +65,9 @@ function popup(kind,title,body,closable=true){
 $('#dialog').oncancel=e=>{e.preventDefault();if(!['busy','fail'].includes(modal))closeModal()};
 const mine=()=>G.players.find(p=>p.id===myID);
 const turn=()=>G.players[G.turn];
-let pendingRevision=null;
-const myTurn=()=>turn()?.id===myID&&pendingRevision===null;
+let pendingAction=null;
+const myTurn=()=>turn()?.id===myID&&!pendingAction;
+const canFoldEarly=()=>G.earlyFold&&!pendingAction&&!myTurn()&&Poker.canFold(G,mine());
 const net=()=>mode!=='practice';
 function roomURL(id=''){
   const u=new URL(location.href);
@@ -146,11 +147,12 @@ function controls(){
       (p.stack===0?btn('buy','补入 1000 分','gold'):mode==='guest'?btn('scores','查看计分'):btn('start',(G.hand?'下一手':'开始发牌')+icon('arrow'),'gold',count<2?'disabled':''))+'</div>';
   }
   const o=Poker.options(G),enabled=myTurn(),disabled=enabled?'':'disabled';
-  let hint=enabled?'轮到你行动':!p.playing?'下一手自动入座':p.fold?'你已弃牌':'等待 '+esc(turn().name)+' 行动';
-  if(pendingRevision!==null)hint='已提交，等待同步…';
+  const early=canFoldEarly();
+  let hint=enabled?'轮到你行动':!p.playing?'下一手自动入座':p.fold?'你已弃牌':!p.stack?'你已全下':'等待 '+esc(turn().name)+' 行动';
+  if(pendingAction)hint='已提交，等待同步…';
   const info=enabled?(o.call?'需跟注 '+o.call:'可以过牌'):'';
   return '<div class="turn"><b class="'+(enabled?'gain':'')+'">'+hint+'</b><span id="clock"></span><small>'+info+'</small></div>'+
-    '<div class="actions">'+btn('fold','弃牌','fold',disabled)+btn('call',enabled&&o.call?(o.call===p.stack?'全下 ':'跟注 ')+o.call:'过牌','call',disabled)+
+    '<div class="actions">'+btn('fold',early?'提前弃牌':p.fold?'已弃牌':'弃牌','fold',early?'':disabled)+btn('call',enabled&&o.call?(o.call===p.stack?'全下 ':'跟注 ')+o.call:'过牌','call',disabled)+
     btn('raise',icon('up')+(G.price?'加注':'下注'),'gold',enabled&&o.raise?'':'disabled')+btn('all','全下','all',enabled&&o.raise?'':'disabled')+'</div>';
 }
 function clock(){
@@ -160,7 +162,9 @@ setInterval(clock,250);
 function paint(g,id,m,c,time){
   const changed=mode!==m||code!==c||G?.hand!==g.hand;
   const moved=changed||G?.revision!==g.revision;
-  if(moved)pendingRevision=null;
+  const folded=g.players.find(p=>p.id===id)?.fold;
+  const foldChanged=changed||folded!==mine()?.fold;
+  if(changed||foldChanged||!g.running||(moved&&pendingAction!=='earlyFold'))pendingAction=null;
   G=g;myID=id;mode=m;code=c;deadline=time;
   if(moved&&modal==='raise')closeModal();
   if(moved)ding(myTurn()||!g.running);
@@ -168,7 +172,7 @@ function paint(g,id,m,c,time){
   $('#round').textContent=g.hand?'第 '+g.hand+' 手':'等待开局';
   $('#friends').textContent=net()?code:'好友联机';
   $('#center').innerHTML=center();$('#seats').innerHTML=players();
-  if(moved||!G.running)$('#controls').innerHTML=controls();
+  if(moved||foldChanged||!G.running)$('#controls').innerHTML=controls();
   if(net()||!$('#social').children.length||changed)$('#social').innerHTML=social();
   $('#ledger').innerHTML=ledger();
   if(modal==='scores')$('#dialogBody .details').innerHTML=ledger();
@@ -201,13 +205,14 @@ document.addEventListener('input',e=>{
   if(e.target.id==='roomInput')e.target.value=e.target.value.replace(/[^a-z0-9]/ig,'').toUpperCase();
 });
 function act(action,to){
-  if(!myTurn())return;
+  const early=action==='fold'&&canFoldEarly();
+  if(!myTurn()&&!early)return;
   closeModal();
   if(mode==='guest'){
-    pendingRevision=G.revision;
+    pendingAction=early?'earlyFold':action;
     $('#controls').innerHTML=controls();clock();
   }
-  Room.send({type:'act',action,to,rev:G.revision});
+  Room.send(early?{type:'earlyFold',hand:G.hand}:{type:'act',action,to,rev:G.revision});
 }
 function nick(){
   name=Room.clean(name)||'牌友'+(100+Poker.rand(900));
@@ -227,7 +232,7 @@ async function copy(s){
   catch{popup('copy','长按复制','<input readonly value="'+esc(s)+'">');$('#dialogBody input').select()}
 }
 function leave(){closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
-Room.init({show:paint,note,ready:route=>{closeModal();tab='board';pendingRevision=null;G=null;note(route?'已连接好友桌 · '+route:'房间已创建')},
+Room.init({show:paint,note,ready:route=>{closeModal();tab='board';pendingAction=null;G=null;note(route?'已连接好友桌 · '+route:'房间已创建')},
   busy:text=>popup('busy','好友联机','<p>'+text+'</p>'+btn('cancel','取消','wide'),false),
   fail:(s,retry)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry','重新连接','gold wide','data-code="'+esc(retry)+'"'):''),false)
 });
@@ -236,7 +241,7 @@ document.addEventListener('click',e=>{
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}
   switch(b.dataset.go){
     case 'sound':sound=!sound;soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。房主请保持网页在前台，退出会结束房间。房主可在计分板踢出玩家。主动离开立即腾位，检测到掉线后保留座位 30 秒。</p><h3>游戏与计分</h3><p>每人初始 1000 分，小盲 5、大盲 10。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。联机每次行动限时 30 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。净分为已结算筹码减去累计补入及初始分。输光可在手间补入 1000 分。离桌清除本桌记录，仅供好友娱乐。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。房主请保持网页在前台，退出会结束房间。房主可在计分板踢出玩家。主动离开立即腾位，检测到掉线后保留座位 30 秒。</p><h3>游戏与计分</h3><p>每人初始 1000 分，小盲 5、大盲 10。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。净分为已结算筹码减去累计补入及初始分。输光可在手间补入 1000 分。离桌清除本桌记录，仅供好友娱乐。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;

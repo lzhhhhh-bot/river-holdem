@@ -89,6 +89,12 @@ const Room = (() => {
   function handle(id,msg){
     const p=game.players.find(p=>p.id===id);
     if(!p||!p.online||!msg)return;
+    if(msg.type==='earlyFold'){
+      const actor=game.players[game.turn],phase=game.phase,rev=game.revision;
+      if(!Poker.foldEarly(game,id,msg.hand))return;
+      if(game.revision===rev)return broadcast();
+      return update(actor===game.players[game.turn]&&phase===game.phase?deadline:0);
+    }
     if(msg.type==='act'&&Poker.act(game,id,msg.action,msg.to,msg.rev))return update();
     if(msg.type==='buy'&&!game.running&&p.stack===0){
       p.stack=Poker.BUY;p.bought+=Poker.BUY;p.tag='已补分';Poker.log(game,p.name+' · 补入 1000 分');broadcast();

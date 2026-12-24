@@ -1,6 +1,6 @@
 'use strict';
 const Poker = (() => {
-  const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=30000;
+  const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const names=['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺','皇家同花顺'];
   function rand(n){
@@ -35,7 +35,7 @@ const Poker = (() => {
     return score;
   }
   const label=score=>names[Math.floor(score/15**5)];
-  const fresh=()=>({players:[],hand:0,phase:'等候入座',running:false,turn:-1,dealer:-1,board:[],pot:0,log:[],history:[],revision:0,price:0,raise:BB});
+  const fresh=()=>({players:[],hand:0,phase:'等候入座',running:false,turn:-1,dealer:-1,board:[],pot:0,log:[],history:[],revision:0,price:0,raise:BB,earlyFold:true});
   function seat(g,id,name,bot=false){
     const seated=g.players.filter(p=>!p.departed);
     if(seated.length>=LIMIT||g.players.some(p=>p.id===id))return false;
@@ -52,6 +52,23 @@ const Poker = (() => {
     return -1;
   }
   const active=p=>p.playing&&!p.fold, can=p=>active(p)&&p.stack>0;
+  function canFold(g,p){
+    return !!(g.running&&p&&p.online&&can(p));
+  }
+  function foldEarly(g,id,hand){
+    const p=g.players.find(q=>q.id===id);
+    if(hand!==g.hand||!canFold(g,p))return false;
+    // The turn may have reached this seat while the message was in transit.
+    const actor=g.players[g.turn];
+    if(p===actor)return act(g,id,'fold',0,g.revision);
+    const phase=g.phase,price=g.price,raise=options(g).raise;
+    p.fold=true;p.tag='提前弃牌';
+    log(g,p.name+' · 提前弃牌');
+    advance(g,g.turn-1);
+    // Keep an in-flight action valid if the current decision hasn't changed.
+    if(!g.running||actor!==g.players[g.turn]||phase!==g.phase||price!==g.price||raise!==options(g).raise)g.revision++;
+    return true;
+  }
   // Preserve contributions and the original betting order until pots are settled.
   function compact(g){
     for(let i=g.players.length-1;i>=0;i--){
@@ -152,8 +169,11 @@ const Poker = (() => {
     for(const level of levels){
       const paid=g.players.filter(p=>invested.get(p)>=level);
       const amount=paid.length*(level-last);last=level;
-      if(paid.length===1){paid[0].stack+=amount;paid[0].total-=amount;continue}
-      const eligible=paid.filter(active);
+      if(paid.length===1&&active(paid[0])){paid[0].stack+=amount;paid[0].total-=amount;continue}
+      let eligible=paid.filter(active);
+      // Early folds can leave a live seat that hasn't had a chance to call yet.
+      // Folded bets stay in the pot, without lifting an all-in player's cap.
+      if(!eligible.length)eligible=alive.filter(can);
       if(!eligible.length){
         // All contenders for this side pot left before showdown.
         for(const p of paid){p.stack+=amount/paid.length;p.total-=amount/paid.length}
@@ -182,6 +202,6 @@ const Poker = (() => {
     return {...v,turn:visible.indexOf(g.players[g.turn]),dealer:visible.indexOf(g.players[g.dealer]),
       players:visible.map(p=>({...p,cards:p.id===id||p.reveal?p.cards:p.cards.map(()=>null)}))};
   }
-  return {fresh,seat,start,act,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,log,vacate};
+  return {fresh,seat,start,act,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,log,vacate};
 })();
 if(typeof module!=='undefined')module.exports=Poker;
