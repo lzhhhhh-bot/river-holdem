@@ -414,11 +414,8 @@ dialog .fun-tip{text-align:center;font-size:12px;color:var(--muted);margin:14px 
 .roster .agreed small{color:var(--green)}
 .phase.special-phase{letter-spacing:1px;color:#ffe4ad}
 .phase.special-phase:before,.phase.special-phase:after{width:12px}
-.arena .board.two-rivers{--card:clamp(26px,6.3cqw,58px);gap:4px}
-.two-rivers .card:nth-child(n+5){outline:2px solid var(--gold)}
-.two-rivers .card:last-child{outline-color:var(--green)}
+#brief p.bomb-cost{text-align:center;color:var(--gold);font-weight:700}
 @media(max-width:650px){
- .arena .board.two-rivers{--card:clamp(23px,9.5cqw,40px)}
  #brief p{font-size:13px}
  .roster span{font-size:12px;gap:3px;padding:5px}
  .roster .face{width:20px;height:20px}
