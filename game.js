@@ -3,6 +3,7 @@ const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
   const REBUY_MS=30000,MEDIAN_BB=100,SHORT_BB=25;
   const OPEN_HANDS=3,OPEN_CAP=200,SHORT_STACK=200,SHOVE_LOCK=2;
+  const BIG_RATIO=3,FREE_FOLDS=2,MAX_ANTE_PERCENT=3;
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const PROPS=['鸡蛋','西红柿','拖鞋','鲜花','烟花','锦鲤'];
   const FIREWORK_STARS=3;
@@ -83,6 +84,7 @@ const Poker = (() => {
         log(g,p.name+' · 连续两手主动全下，接下来两手限制主动全下');
       }
       if(p.fold){s.folds++;s.run++}else s.run=0;
+      p.bigFolds=p.bigStack&&p.fold?(p.bigFolds||0)+1:0;
       s.streak=Math.max(s.streak,s.run);
       if(!p.reveal)continue;
       s.best=Math.max(s.best,ranking.get(p));
@@ -239,12 +241,13 @@ const Poker = (() => {
     // The turn may have reached this seat while the message was in transit.
     const actor=g.players[g.turn];
     if(p===actor)return act(g,id,'fold',0,g.revision);
-    const phase=g.phase,price=g.price,raise=options(g).raise;
+    const phase=g.phase,price=g.price,before=options(g);
     p.fold=true;p.tag='提前弃牌';
     log(g,p.name+' · 提前弃牌');
     advance(g,g.turn-1);
     // Keep an in-flight action valid if the current decision hasn't changed.
-    if(!g.running||actor!==g.players[g.turn]||phase!==g.phase||price!==g.price||raise!==options(g).raise)g.revision++;
+    const next=options(g);
+    if(!g.running||actor!==g.players[g.turn]||phase!==g.phase||price!==g.price||before.raise!==next.raise||before.max!==next.max)g.revision++;
     return true;
   }
   // Preserve contributions and the original betting order until pots are settled.
@@ -283,23 +286,34 @@ const Poker = (() => {
     const x=Math.min(p.stack,amount);
     p.stack-=x;p.bet+=x;p.total+=x;g.pot+=x;
   }
+  const participants=g=>g.players.filter(p=>!p.departed&&p.stack>0&&(p.online||g.tournament));
+  const dominates=(high,low)=>high>=BIG_RATIO*Math.max(BUY,low);
+  function anteFor(p,low){
+    if(!dominates(p.stack,low)||!(p.bigFolds>=FREE_FOLDS))return 0;
+    const percent=Math.min(MAX_ANTE_PERCENT,p.bigFolds-FREE_FOLDS+1);
+    return Math.floor((p.stack-low)*percent/100);
+  }
+  function nextAnte(g,p){
+    if(!p||g.running||!g.tournament||g.tournament.done||g.tournament.waiting.length)return 0;
+    return anteFor(p,Math.min(...participants(g).map(q=>q.stack)));
+  }
   // Lock the stakes before posting. Both the inter-hand preview and the host
   // use the same eligible stacks, including seats held during reconnection.
   function smallBlind(g){
     if(!g.singleRebuy)return SB;
     if(g.running||g.tournament?.done||g.tournament?.waiting.length)return g.sb||SB;
-    const stacks=g.players.filter(p=>!p.departed&&p.stack>0&&(p.online||g.tournament))
-      .map(p=>p.stack).sort((a,b)=>a-b);
+    const stacks=participants(g).map(p=>p.stack).sort((a,b)=>a-b);
     if(stacks.length<2)return g.sb||SB;
     const mid=Math.floor(stacks.length/2);
     const median=stacks.length%2?stacks[mid]:(stacks[mid-1]+stacks[mid])/2;
     // Integer 1:2 blinds. The 1/2 floor takes precedence below 50 chips.
-    return Math.max(1,Math.min(Math.round(median/(2*MEDIAN_BB)),Math.floor(stacks[0]/(2*SHORT_BB))));
+    const spread=dominates(stacks.at(-1),stacks[0]);
+    return Math.max(1,Math.min(Math.round(median/(2*MEDIAN_BB)),Math.floor(stacks[0]/(2*(spread?MEDIAN_BB:SHORT_BB)))));
   }
   function start(g){
     // A disconnected entrant keeps their seat and continues to pay blinds.
     // A lone online player cannot deal hands against an empty table.
-    const ready=g.players.filter(p=>!p.departed&&(p.online||g.tournament)&&p.stack>0);
+    const ready=participants(g);
     if(g.running||ready.filter(p=>p.online).length<2||g.tournament?.done||g.tournament?.waiting.length)return false;
     if(g.singleRebuy){
       if(!g.tournament&&g.players.some(p=>!p.online&&p.stack))return false;
@@ -315,6 +329,15 @@ const Poker = (() => {
     if(g.tournament){
       g.bonus=g.tournament.carry;g.tournament.carry=0;g.pot=g.bonus;
       if(g.bonus)log(g,'退赛筹码并入主池 · '+g.bonus);
+      // Dead money: the ante buys no call credit and never creates a side pot.
+      const low=Math.min(...ready.map(p=>p.stack));
+      for(const p of g.players){
+        p.bigStack=ready.includes(p)&&dominates(p.stack,low);
+        p.ante=p.bigStack?anteFor(p,low):0;
+        if(!p.ante)continue;
+        p.stack-=p.ante;g.bonus+=p.ante;g.pot+=p.ante;
+        log(g,p.name+' · 连弃 '+p.bigFolds+' 手，额外底注 '+p.ante+' 入主池');
+      }
     }
     g.price=big;g.raise=big;g.revision++;
     for(const p of g.players){
@@ -333,6 +356,15 @@ const Poker = (() => {
     }
     advance(g,bb);return true;
   }
+  function bigStackCap(g,p){
+    if(!g.running||!p.bigStack||!can(p))return null;
+    // Use pre-deal stacks, so a call cannot shrink another player's limit.
+    const initial=q=>q.stack+q.total+(q.ante||0);
+    let low=Infinity;
+    for(const q of g.players)if(q!==p&&can(q))low=Math.min(low,initial(q));
+    if(!dominates(initial(p),low))return null;
+    return Math.max(4*g.sb,Math.floor(low/5));
+  }
   function limits(g,p){
     const short=p.stack<SHORT_STACK;
     const restricted=g.tournament&&p.playing&&!short;
@@ -340,8 +372,9 @@ const Poker = (() => {
     const lock=restricted?p.shoveLock||0:0;
     const full=p.bet+p.stack;
     // The cap applies to the street total, including blinds. Calls never use this ceiling.
-    const max=Math.min(opening?OPEN_CAP:full,full-(lock?1:0));
-    return {opening,lock,short,full,max};
+    const cap=restricted?bigStackCap(g,p):null;
+    const max=Math.min(opening?OPEN_CAP:full,full-(lock?1:0),cap??full);
+    return {opening,lock,short,full,max,cap};
   }
   function options(g){
     const p=g.players[g.turn];
@@ -427,7 +460,7 @@ const Poker = (() => {
     }
     g.pot=0;
     for(const p of g.players){
-      p.bet=0;p.stack+=p.win;p.delta=p.win-p.total;g.pot+=p.win;
+      p.bet=0;p.stack+=p.win;p.delta=p.win-p.total-(p.ante||0);g.pot+=p.win;
       if(p.win){p.wins++;g.results.push({name:p.name,amount:p.win,kind:p.handName});log(g,p.name+' · 赢得 '+p.win+' 分')}
       if(active(p))p.tag=p.handName;
     }
@@ -449,6 +482,6 @@ const Poker = (() => {
       players:visible.map(p=>({...p,cards:p.cards.map((c,i)=>p.id===id||p.reveal||(!g.running&&(p.shown&(1<<i)))?c:null)}))};
   }
   return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate,
-    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS,limits,OPEN_HANDS,OPEN_CAP,SHORT_STACK,smallBlind};
+    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS,limits,OPEN_HANDS,OPEN_CAP,SHORT_STACK,smallBlind,nextAnte};
 })();
 if(typeof module!=='undefined')module.exports=Poker;
