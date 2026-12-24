@@ -1,6 +1,7 @@
 'use strict';
 const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
+  const REBUY_MS=30000,blindSteps=[5,10,15,25,40,60,100,150,250,400,600,1000];
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const names=['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺','皇家同花顺'];
   function rand(n){
@@ -43,7 +44,75 @@ const Poker = (() => {
     g.players.push({id,name,bot,icon,online:true,stack:BUY,bought:BUY,bet:0,total:0,delta:0,win:0,cards:[],playing:false,fold:false,tag:g.running?'下手入座':'已入座',wins:0});
     return true;
   }
+  // The initial buy-in is already in bought. Rebuying must never erase a loss.
+  function canBuy(g,p){
+    return !g.running&&p.online&&!p.departed&&p.stack===0&&(!g.singleRebuy||
+      (p.bought===BUY&&!g.tournament?.done&&g.tournament?.waiting.includes(p.id)));
+  }
+  function rebuy(g,p){
+    if(!canBuy(g,p))return false;
+    p.stack=BUY;p.bought+=BUY;p.tag='已补分';
+    if(g.tournament){
+      g.tournament.total+=BUY;
+      g.tournament.entries.find(e=>e.id===p.id).rebought=true;
+      standings(g);
+    }
+    log(g,p.name+' · 补入 '+BUY+' 分'+(g.singleRebuy?'（本桌已用完）':''));
+    return true;
+  }
   function log(g,s){g.log.unshift(s);g.log.length=Math.min(60,g.log.length)}
+  // One roster per tournament. Never derive ranks from which seats are still online.
+  function standings(g){
+    const t=g.tournament;
+    if(!t||t.done||g.running)return;
+    const alive=t.entries.filter(e=>!e.place);
+    const seatOf=e=>g.players.find(p=>p.id===e.id);
+    const pending=alive.filter(e=>!e.quit&&!e.declined&&!e.rebought&&seatOf(e)?.stack===0);
+    const sweep=alive.find(e=>e.award===t.total);
+    t.waiting=sweep||alive.filter(e=>!e.quit).length>1?pending.map(e=>e.id):[];
+    if(t.waiting.length)return;
+    const lost=alive.filter(e=>e.quit||!seatOf(e)?.stack);
+    // Simultaneous eliminations use stacks at the start of this hand, never click order.
+    if(lost.length===alive.length){
+      // A departing all-in can still win the entire pot if nobody rebuys.
+      const last=sweep||alive.filter(e=>!e.quit).sort((a,b)=>b.before-a.before)[0];
+      if(last)lost.splice(lost.indexOf(last),1);
+    }
+    const rank=alive.length-lost.length;
+    for(const e of lost){
+      const ahead=lost.filter(q=>q.quit===e.quit?q.before>e.before:!q.quit);
+      e.place=rank+1+ahead.length;
+      const p=seatOf(e);
+      if(p)p.tag='观战';
+      log(g,e.name+' · '+(e.quit?'退赛':'淘汰')+' · 第 '+e.place+' 名');
+    }
+    if(rank>1)return;
+    const winner=alive.find(e=>!e.place);
+    if(winner){
+      const p=seatOf(winner);
+      if(p&&!winner.quit){p.stack+=t.carry;t.carry=0}
+      winner.place=1;t.champion=winner.id;
+      log(g,winner.name+' · 冠军 · '+t.total+' 分');
+    }
+    t.done=true;g.phase='锦标赛结束';
+  }
+  function decline(g,id){
+    const t=g.tournament;
+    if(g.running||!t?.waiting.includes(id))return false;
+    t.entries.find(e=>e.id===id).declined=true;
+    standings(g);return true;
+  }
+  function resetTournament(g){
+    if(!g.tournament?.done)return false;
+    const seated=g.players;
+    delete g.tournament;delete g.bonus;delete g.results;delete g.sb;
+    Object.assign(g,fresh());
+    for(const p of seated){
+      seat(g,p.id,p.name);
+      Object.assign(g.players[g.players.length-1],{online:p.online,voice:p.voice,mic:p.mic});
+    }
+    return true;
+  }
   function after(g,i,condition){
     for(let k=1;k<=g.players.length;k++){
       const j=(i+k)%g.players.length;
@@ -74,6 +143,14 @@ const Poker = (() => {
     for(let i=g.players.length-1;i>=0;i--){
       const p=g.players[i];
       if(!p.departed||(g.running&&p.playing))continue;
+      const t=g.tournament;
+      if(t&&!t.done){
+        const entry=t.entries.find(e=>e.id===p.id);
+        if(entry&&!entry.place){
+          if(p.win&&p.stack===t.total)entry.award=p.stack;
+          entry.quit=true;t.carry+=p.stack;p.stack=0;
+        }
+      }
       if(g.dealer>=i)g.dealer--;
       if(g.turn>i)g.turn--;
       g.players.splice(i,1);
@@ -90,6 +167,7 @@ const Poker = (() => {
       advance(g,g.turn-1);
     }
     compact(g);
+    standings(g);
     return true;
   }
   function pay(g,p,amount){
@@ -98,12 +176,23 @@ const Poker = (() => {
   }
   function start(g){
     const ready=g.players.filter(p=>p.online&&p.stack>0);
-    if(g.running||ready.length<2)return false;
+    if(g.running||ready.length<2||g.tournament?.done||g.tournament?.waiting.length)return false;
+    if(g.singleRebuy){
+      if(g.players.some(p=>!p.online&&p.stack))return false;
+      g.tournament??={entries:ready.map(p=>({id:p.id,name:p.name})),waiting:[],carry:0,total:ready.length*BUY};
+      for(const p of ready)g.tournament.entries.find(e=>e.id===p.id).before=p.stack;
+      g.sb=blindSteps[Math.min(blindSteps.length-1,Math.floor(g.hand/6))];
+    }
+    const small=g.sb||SB,big=small*2;
     g.deck=shuffle();g.board=[];g.hand++;g.running=true;g.phase='翻牌前';g.pot=0;g.results=[];g.log=[];
-    g.price=BB;g.raise=BB;g.revision++;
+    if(g.tournament){
+      g.bonus=g.tournament.carry;g.tournament.carry=0;g.pot=g.bonus;
+      if(g.bonus)log(g,'退赛筹码并入主池 · '+g.bonus);
+    }
+    g.price=big;g.raise=big;g.revision++;
     for(const p of g.players){
       p.playing=ready.includes(p);p.cards=[];p.fold=false;p.bet=p.total=p.delta=0;p.last=null;p.reveal=false;p.win=0;
-      p.tag=p.playing?'':p.online?'待补分':'离线';p.handName='';
+      p.tag=p.playing?'':!p.online?'离线':g.singleRebuy?'观战':'待补分';p.handName='';
     }
     g.dealer=after(g,g.dealer,p=>p.playing);
     const sb=ready.length===2?g.dealer:after(g,g.dealer,p=>p.playing);
@@ -111,7 +200,7 @@ const Poker = (() => {
     for(let i=0;i<2;i++)for(let k=1;k<=g.players.length;k++){
       let p=g.players[(g.dealer+k)%g.players.length];if(p.playing)p.cards.push(g.deck.pop());
     }
-    for(const [idx,x,name] of [[sb,SB,'小盲'],[bb,BB,'大盲']]){
+    for(const [idx,x,name] of [[sb,small,'小盲'],[bb,big,'大盲']]){
       let p=g.players[idx];pay(g,p,x);p.tag=name;log(g,p.name+' · '+name+' '+p.bet);
     }
     advance(g,bb);return true;
@@ -151,7 +240,7 @@ const Poker = (() => {
       g.phase=({3:'翻牌',4:'转牌',5:'河牌'})[g.board.length];
       log(g,g.phase+' · '+g.board.slice(-n).join(' '));
       for(const p of g.players){p.last=null;p.bet=0;if(can(p))p.tag=''}
-      g.price=0;g.raise=BB;i=g.dealer;
+      g.price=0;g.raise=g.sb?g.sb*2:BB;i=g.dealer;
     }
   }
   function settle(g){
@@ -165,6 +254,15 @@ const Poker = (() => {
     // Refunds must not change which players contributed to later tiers.
     const invested=new Map(g.players.map(p=>[p,p.total]));
     const levels=[...new Set([...invested.values()].filter(Boolean))].sort((a,b)=>a-b);
+    function award(eligible,amount){
+      const high=Math.max(...eligible.map(p=>ranking.get(p)));
+      const winners=eligible.filter(p=>ranking.get(p)===high);
+      const pos=p=>(g.players.indexOf(p)-g.dealer-1+g.players.length)%g.players.length;
+      winners.sort((a,b)=>pos(a)-pos(b));
+      winners.forEach((p,i)=>{p.win+=Math.floor(amount/winners.length)+(i<amount%winners.length?1:0)});
+    }
+    if(g.bonus)award(alive,g.bonus);
+    g.bonus=0;
     let last=0;
     for(const level of levels){
       const paid=g.players.filter(p=>invested.get(p)>=level);
@@ -179,11 +277,7 @@ const Poker = (() => {
         for(const p of paid){p.stack+=amount/paid.length;p.total-=amount/paid.length}
         continue;
       }
-      const high=Math.max(...eligible.map(p=>ranking.get(p)));
-      const winners=eligible.filter(p=>ranking.get(p)===high);
-      const pos=p=>(g.players.indexOf(p)-g.dealer-1+g.players.length)%g.players.length;
-      winners.sort((a,b)=>pos(a)-pos(b));
-      winners.forEach((p,i)=>{p.win+=Math.floor(amount/winners.length)+(i<amount%winners.length?1:0)});
+      award(eligible,amount);
     }
     g.pot=0;
     for(const p of g.players){
@@ -195,13 +289,15 @@ const Poker = (() => {
     g.history.length=Math.min(30,g.history.length);
     g.turn=-1;g.running=false;g.phase='本手结算';delete g.deck;
     compact(g);
+    standings(g);
   }
   function view(g,id){
     const {deck,...v}=g;
+    if(g.tournament)v.tournament={...g.tournament,entries:g.tournament.entries.map(e=>({...e})),waiting:g.tournament.waiting.slice()};
     const visible=g.players.filter(p=>!p.departed);
     return {...v,turn:visible.indexOf(g.players[g.turn]),dealer:visible.indexOf(g.players[g.dealer]),
       players:visible.map(p=>({...p,cards:p.id===id||p.reveal?p.cards:p.cards.map(()=>null)}))};
   }
-  return {fresh,seat,start,act,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,log,vacate};
+  return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate};
 })();
 if(typeof module!=='undefined')module.exports=Poker;

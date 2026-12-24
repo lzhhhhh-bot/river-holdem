@@ -47,13 +47,26 @@ const Relay=(()=>{
   // are published. Retained packets and already processed sequence numbers are ignored.
   function link(sid,host,key,publish,remove){
     const handlers=new Map(),out=host?'d':'u',incoming=host?'u':'d';
-    let tx=0,rx=0,queue=Promise.resolve();
+    let tx=0,rx=0,queue=Promise.resolve(),prepared=null;
+    // pagehide cannot wait for Web Crypto. Stage the next encrypted frame locally.
+    function prepare(value){
+      const item=prepared={value,n:tx+1};
+      seal(key,out+sid,{n:item.n,value}).then(bytes=>{item.bytes=bytes}).catch(()=>{});
+    }
     function push(value){
       const data={n:++tx,value};
       queue=queue.then(async()=>publish(out+sid,await seal(key,out+sid,data))).catch(()=>channel.close(false));
+      if(prepared&&value?.type==='pong')prepare(prepared.value);
+      else prepared=null;
     }
     const channel={
       open:true,relay:true,
+      prepare,
+      flushPrepared(value){
+        if(prepared?.value===value&&prepared.n===tx+1&&prepared.bytes){
+          tx++;publish(out+sid,prepared.bytes);
+        }else push(value);
+      },
       on(event,f){handlers.set(event,f)},
       send(value){if(channel.open)push(value)},
       async read(payload){

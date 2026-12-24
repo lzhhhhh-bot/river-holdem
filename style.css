@@ -145,6 +145,12 @@ h4{margin:8px 0;color:var(--gold)}
 .finish{width:100%;justify-content:space-between;gap:14px}
 .finish b{color:var(--gold)}
 .finish button{min-width:120px}
+.rebuy-actions{display:grid;gap:6px}
+.trophy{display:grid;justify-items:center;gap:6px;margin:18px 0;padding:18px 8px;border:1px solid #79613d;border-radius:14px;background:linear-gradient(140deg,#413525,#202530);color:var(--gold)}
+.trophy .ico{width:34px;height:34px}
+.trophy b{font-size:21px;overflow-wrap:anywhere}
+.trophy span{color:#fbebcc;font-size:14px}
+.score.champion,.buy-clock{color:var(--gold)}
 dialog{width:min(390px,92vw);padding:23px;color:#f2f6fb;max-height:90dvh}
 dialog::backdrop{background:#040811bd;backdrop-filter:blur(6px)}
 dialog p{font-size:14px;color:#b2bfd2;line-height:1.8}
