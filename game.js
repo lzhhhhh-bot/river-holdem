@@ -2,6 +2,7 @@
 const Poker = (() => {
   const SB=5, BB=10, BUY=1000, LIMIT=10, TURN_MS=15000;
   const REBUY_MS=30000,blindSteps=[5,10,15,25,40,60,100,150,250,400,600,1000];
+  const OPEN_HANDS=3,OPEN_CAP=200,SHORT_STACK=200,SHOVE_LOCK=2;
   const ranks='23456789TJQKA', suits='♠♥♣♦';
   const PROPS=['鸡蛋','西红柿','拖鞋','鲜花','烟花','锦鲤'];
   const FIREWORK_STARS=3;
@@ -28,7 +29,12 @@ const Poker = (() => {
     e.prize={hand:g.hand,stars,run,gain,reason,comfort,lucky:last.lucky||comfort,unlock};
     if(gain)log(g,p.name+' · '+reason+' +'+gain+' 星'+(unlock.length?' · 解锁'+unlock.join('、'):''));
   }
-  const QUIPS=['你有东西吗？','再想想？','谢谢老板！','就这？','有本事全下！','跟得起吗？','你是真敢啊！','河牌救我！'];
+  const QUIPS=[
+    '你有东西吗？','再想想？','谢谢老板！','就这？','有本事全下！','跟得起吗？','你是真敢啊！','河牌救我！',
+    '你这把演谁呢？','耳机里有教练？','别光摸筹码啊！','你敢亮我就信。','加这点，试水温？','你连呼吸都在诈。','来，抓我个现行！','底池给你捂热了。',
+    '我先弃为敬。','这手算我请的。','我跟的是人情。','发牌的，自己人！','又拿到说明书了。','我就差五张牌。','河牌是你亲戚？','这牌我奶奶都扔。',
+    '够特','2kb','jieshubu','发x条了','你要是不allin xx不xx','玩的最好，运气最差'
+  ];
   const FUN_CD=1800;
   const cheers=['你们打牌，我来收租！','这就没人跟了？','谢谢各位老板捧场！','别急，排队给我送！','你们的筹码真好用！','下把记得带点牌来！','这桌我坐庄，谁有意见？','你们先聊，我数个钱。'];
   // Titles only use public actions, public showdowns and voluntary two-card reveals.
@@ -69,7 +75,13 @@ const Poker = (() => {
       if(g.prizes)reward(g,p);
       const s=stats(g,p);
       s.hands++;s.net+=p.delta;
-      if(p.shove)s.shoves++;
+      if(p.pushed)s.shoves++;
+      if(p.shoveLock>0)p.shoveLock--;
+      p.shoveRun=p.pushed&&!p.shortPush?(p.shoveRun||0)+1:0;
+      if(p.shoveRun===2){
+        p.shoveLock=SHOVE_LOCK;p.shoveRun=0;
+        log(g,p.name+' · 连续两手主动全下，接下来两手限制主动全下');
+      }
       if(p.fold){s.folds++;s.run++}else s.run=0;
       s.streak=Math.max(s.streak,s.run);
       if(!p.reveal)continue;
@@ -279,7 +291,10 @@ const Poker = (() => {
     if(g.singleRebuy){
       if(!g.tournament&&g.players.some(p=>!p.online&&p.stack))return false;
       g.tournament??={entries:ready.map(p=>({id:p.id,name:p.name})),waiting:[],carry:0,total:ready.length*BUY};
-      for(const p of ready)g.tournament.entries.find(e=>e.id===p.id).before=p.stack;
+      for(const p of ready){
+        g.tournament.entries.find(e=>e.id===p.id).before=p.stack;
+        p.deals=(p.deals||0)+1;
+      }
       g.sb=blindSteps[Math.min(blindSteps.length-1,Math.floor(g.hand/6))];
     }
     const small=g.sb||SB,big=small*2;
@@ -291,7 +306,7 @@ const Poker = (() => {
     g.price=big;g.raise=big;g.revision++;
     for(const p of g.players){
       p.playing=ready.includes(p);p.cards=[];p.fold=false;p.bet=p.total=p.delta=0;p.last=null;p.reveal=false;p.win=0;
-      p.shown=0;p.shove=0;p.raised=false;p.bustedBy=null;
+      p.shown=0;p.shove=0;p.raised=false;p.bustedBy=null;p.pushed=false;p.shortPush=false;
       p.tag=p.playing?'':!p.online?'离线':g.singleRebuy?'观战':'待补分';p.handName='';
     }
     g.dealer=after(g,g.dealer,p=>p.playing);
@@ -305,12 +320,25 @@ const Poker = (() => {
     }
     advance(g,bb);return true;
   }
+  function limits(g,p){
+    const short=p.stack<SHORT_STACK;
+    const restricted=g.tournament&&p.playing&&!short;
+    const opening=!!(restricted&&p.deals<=OPEN_HANDS&&!g.board.length);
+    const lock=restricted?p.shoveLock||0:0;
+    const full=p.bet+p.stack;
+    // The cap applies to the street total, including blinds. Calls never use this ceiling.
+    const max=Math.min(opening?OPEN_CAP:full,full-(lock?1:0));
+    return {opening,lock,short,full,max};
+  }
   function options(g){
     const p=g.players[g.turn];
     if(!g.running||!p)return null;
-    const call=Math.max(0,Math.min(g.price-p.bet,p.stack)),max=p.bet+p.stack;
-    const raise=max>g.price&&(p.last===null||g.price-p.last>=g.raise)&&g.players.some(q=>q!==p&&can(q));
-    return {call,max,min:Math.min(max,g.price+g.raise),raise};
+    const call=Math.max(0,Math.min(g.price-p.bet,p.stack));
+    const {max,full}=limits(g,p);
+    // Only a real all-in can raise by less than a full increment.
+    const min=Math.min(full,g.price+g.raise);
+    const raise=max>=min&&max>g.price&&(p.last===null||g.price-p.last>=g.raise)&&g.players.some(q=>q!==p&&can(q));
+    return {call,max,min,raise,all:raise&&max===full};
   }
   function act(g,id,type,target,revision){
     const p=g.players[g.turn],o=options(g);
@@ -320,6 +348,8 @@ const Poker = (() => {
       pay(g,p,o.call);p.tag=!p.stack?'全下':o.call?'跟注':'过牌';
     }else if(type==='raise'&&o.raise&&Number.isSafeInteger(target)&&target>=o.min&&target<=o.max){
       p.raised=true;
+      p.pushed=target===p.bet+p.stack;
+      p.shortPush=p.pushed&&p.stack<SHORT_STACK;
       pay(g,p,target-p.bet);p.tag=!p.stack?'全下':g.price?'加注':'下注';
       g.raise=Math.max(g.raise,target-g.price);g.price=target;
     }else return false;
@@ -406,6 +436,6 @@ const Poker = (() => {
       players:visible.map(p=>({...p,cards:p.cards.map((c,i)=>p.id===id||p.reveal||(!g.running&&(p.shown&(1<<i)))?c:null)}))};
   }
   return {fresh,seat,start,act,canBuy,rebuy,decline,resetTournament,canFold,foldEarly,options,best,label,view,rand,BUY,SB,BB,LIMIT,TURN_MS,REBUY_MS,log,vacate,
-    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS};
+    PROPS,QUIPS,FUN_CD,titles,showCards,canThrow,FIREWORK_STARS,limits,OPEN_HANDS,OPEN_CAP,SHORT_STACK};
 })();
 if(typeof module!=='undefined')module.exports=Poker;

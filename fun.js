@@ -53,12 +53,17 @@ const TableFun=(()=>{
       return btn('throw',drawing(i)+'<span>'+Poker.PROPS[i]+'<small>'+desc+'</small></span>','','data-i="'+i+'" '+(unlocked&&ready?'':'disabled'));
     }).join('')+'</div>';
   }
+  function quips(page){
+    const start=page*8;
+    return Poker.QUIPS.slice(start,start+8).map((line,i)=>btn('quip',esc(line),line.length>8?'long':'','data-i="'+(start+i)+'"')).join('');
+  }
   function menu(id){
     const targets=G.players.filter(p=>p.online&&p.id!==myID);
     const options=targets.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===id?'selected':'')+'>'+esc(p.name)+'</option>').join('');
     popup('fun','牌桌互动','<div class="aim"><b>投掷道具</b><select id="target" aria-label="投给谁">'+(options||'<option>等待好友</option>')+'</select></div>'+
       '<div class="props">'+Poker.PROPS.slice(0,4).map((label,i)=>btn('throw',drawing(i)+label,'','data-i="'+i+'" '+(options?'':'disabled'))).join('')+'</div>'+specials()+
-      '<h3>快捷嘲讽</h3><div class="quips">'+Poker.QUIPS.map((line,i)=>btn('quip',line,'','data-i="'+i+'"')).join('')+'</div>'+
+      '<div class="quip-header"><b>快捷嘲讽</b><div>'+['常用','叫阵','接梗','祖安'].map((s,i)=>btn('quipTab',s,'','data-page="'+i+'" aria-pressed="'+(i===0)+'"')).join('')+'</div></div>'+
+      '<div class="quips">'+quips(0)+'</div>'+
       '<p class="fun-tip">点座位可直接选人 · 互动时仍正常计时</p>');
   }
   function canShow(){
@@ -83,6 +88,11 @@ const TableFun=(()=>{
       closeModal();Room.send({type:'show',mask:Number(b.dataset.mask),hand:G.hand});return;
     }
     if(modal!=='fun')return;
+    if(action==='quipTab'){
+      for(const tab of document.querySelectorAll('.quip-header button'))tab.setAttribute('aria-pressed',String(tab===b));
+      $('.quips').innerHTML=quips(Number(b.dataset.page));
+      return;
+    }
     if(performance.now()<next)return note('稍等一下再发');
     const to=$('#target').value;
     if(action==='throw'&&!Poker.canThrow(G,myID,Number(b.dataset.i)))return;
@@ -117,7 +127,8 @@ const TableFun=(()=>{
     return el;
   }
   function badge(at,html,cls,ms,delay=0){
-    const x=Math.max(61,Math.min(at.w-61,at.x+12));
+    const edge=html.length>8?96:78;
+    const x=Math.max(edge,Math.min(at.w-edge,at.x+12));
     const y=at.y<at.h/2?Math.min(at.h*.37,at.y+44):Math.max(at.h*.63,at.y-46);
     const dy=reduced()?0:9;
     fx(cls,x,Math.max(18,Math.min(y,at.h-18)),html,[

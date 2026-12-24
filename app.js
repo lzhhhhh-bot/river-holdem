@@ -196,6 +196,12 @@ function center(){
   return '<div class="pot"><div class="stacks"><i></i><i></i><i></i></div>'+(G.running?'底池':'总池')+' <strong>'+G.pot+'</strong></div><div class="board">'+cards+'</div>'+
     '<div class="phase"><span>'+G.phase+'</span></div>';
 }
+function bettingNotice(p){
+  if(!G.tournament||!p.playing||p.fold||!p.stack)return '';
+  const {short,opening,lock}=Poker.limits(G,p);
+  if(short)return '短筹码 · 可全下';
+  return [opening?'开局 '+p.deals+'/'+Poker.OPEN_HANDS+' · 上限 '+Poker.OPEN_CAP:'',lock?'全下冷却 '+lock+' 手':''].filter(Boolean).join(' · ');
+}
 function controls(){
   const p=mine();
   const t=G.tournament;
@@ -223,10 +229,11 @@ function controls(){
   const early=canFoldEarly();
   let hint=enabled?'轮到你行动':!p.playing?'下一手自动入座':p.fold?'你已弃牌':!p.stack?'你已全下':'等待 '+esc(turn().name)+' 行动';
   if(pendingAction)hint='已提交，等待同步…';
-  const info=enabled?(o.call?'需跟注 '+o.call:'可以过牌'):'';
+  const forced=enabled&&o.call===p.stack;
+  const info=forced?'可跟注全下':bettingNotice(p)||(enabled?(o.call?'需跟注 '+o.call:'可以过牌'):'');
   return '<div class="turn"><b class="'+(enabled?'gain':'')+'">'+hint+'</b><span id="clock"></span><small>'+info+'</small></div>'+
     '<div class="actions">'+btn('fold',early?'提前弃牌':p.fold?'已弃牌':'弃牌','fold',early?'':disabled)+btn('call',enabled&&o.call?(o.call===p.stack?'全下 ':'跟注 ')+o.call:'过牌','call',disabled)+
-    btn('raise',icon('up')+(G.price?'加注':'下注'),'gold',enabled&&o.raise?'':'disabled')+btn('all','全下','all',enabled&&o.raise?'':'disabled')+'</div>';
+    btn('raise',icon('up')+(G.price?'加注':'下注'),'gold',enabled&&o.raise?'':'disabled')+btn('all','全下','all',enabled&&o.all?'':'disabled')+'</div>';
 }
 function clock(){
   for(const el of document.querySelectorAll('.tag[data-until]'))el.textContent='离线 '+Math.max(0,Math.ceil((Number(el.dataset.until)-Date.now())/1000))+'s';
@@ -272,9 +279,10 @@ function raiseBox(){
   if(!myTurn()||!o.raise)return;
   if(o.min===o.max)return act('raise',o.max);
   popup('raise',G.price?'加注到':'下注到',
+    (!o.all?'<p class="limit-note">'+bettingNotice(mine())+'<br>本轮可下至 '+o.min+'–'+o.max+' 分，含已投入筹码</p>':'')+
     '<div class="amount">'+btn('minus','−')+'<input type="number" inputmode="numeric" aria-label="目标总额" id="amount" min="'+o.min+'" max="'+o.max+'" value="'+o.min+'">'+btn('more','+')+'</div>'+
     '<input id="range" type="range" aria-label="调整筹码" min="'+o.min+'" max="'+o.max+'" value="'+o.min+'">'+
-    '<div class="presets">'+[['最小',o.min],['半池',G.price+Math.round((G.pot+o.call)/2)],['满池',G.price+G.pot+o.call],['全下',o.max]].map(([n,t])=>btn('set',n,'','data-to="'+t+'"')).join('')+'</div>'+
+    '<div class="presets">'+[['最小',o.min],['半池',G.price+Math.round((G.pot+o.call)/2)],['满池',G.price+G.pot+o.call],[o.all?'全下':'上限',o.max]].map(([n,t])=>btn('set',n,'','data-to="'+Math.min(o.max,Math.max(o.min,t))+'"')).join('')+'</div>'+
     btn('confirm','确认下注','gold wide'));
 }
 function setAmount(x){
@@ -295,6 +303,11 @@ document.addEventListener('input',e=>{
 function act(action,to){
   const early=action==='fold'&&canFoldEarly();
   if(!myTurn()&&!early)return;
+  if(action==='raise'){
+    const o=Poker.options(G);
+    if(!o?.raise)return;
+    if(!Number.isSafeInteger(to)||to<o.min||to>o.max)return note('请输入 '+o.min+'–'+o.max+' 的整数');
+  }
   closeModal();
   if(mode==='guest'){
     pendingAction=early?'earlyFold':action;
@@ -331,11 +344,11 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-go]');if(!b)return;
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}
   switch(b.dataset.go){
-    case 'fun':case 'throw':case 'quip':case 'reveal':case 'showCards':TableFun.click(b);break;
+    case 'fun':case 'throw':case 'quipTab':case 'quip':case 'reveal':case 'showCards':TableFun.click(b);break;
     case 'sit':if(watching())Room.send({type:'sit'});break;
     case 'mic':Voice.toggle();break;
     case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主关页会自动退赛并交接。临时断网后请在 30 秒内用原浏览器重新连接。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。弃牌后自己的牌变灰，其他人仍看到牌背。右上角可单独退出房间或退出观战。</p><h3>赢家与奖励</h3><p>每手赢家在桌心撒金币，配一句随机嘲讽。锦标赛净赢得 1 星，连胜从第二手起每手得 2 星，集 3 星解锁烟花。每连亏 3 手或一手净亏至少一半起手筹码，得 1 星并解锁锦鲤。计分板「奖励」可查进度。动效和星星不影响筹码。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，其他入座的好友就能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭、刷新或跳离网页按退出处理，切到后台不主动退赛。意外掉线保留 30 秒，超时自动退赛。退赛后本场只能观战，被踢后不可重进。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主关页会自动退赛并交接。临时断网后请在 30 秒内用原浏览器重新连接。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」从常用、叫阵、接梗和祖安中选一句嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。弃牌后自己的牌变灰，其他人仍看到牌背。右上角可单独退出房间或退出观战。</p><h3>赢家与奖励</h3><p>每手赢家在桌心撒金币，配一句随机嘲讽。锦标赛净赢得 1 星，连胜从第二手起每手得 2 星，集 3 星解锁烟花。每连亏 3 手或一手净亏至少一半起手筹码，得 1 星并解锁锦鲤。计分板「奖励」可查进度。动效和星星不影响筹码。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，其他入座的好友就能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友桌下注限制</h3><p>每人前 3 手，翻牌前主动加注最多到 200 分，含盲注。连续 2 手主动全下，接下来 2 手不能主动全下。行动时剩余不足 200 分可正常全下。跟注可跟到对方的下注额，筹码不足可跟注全下。短筹码全下、跟注全下和强制盲注不计连推。中途入座单独计数，补分和重连不重置。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭、刷新或跳离网页按退出处理，切到后台不主动退赛。意外掉线保留 30 秒，超时自动退赛。退赛后本场只能观战，被踢后不可重进。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
@@ -367,11 +380,11 @@ document.addEventListener('click',e=>{
       }
       leave();break;
     case 'fold':case 'call':act(b.dataset.go);break;
-    case 'all':act('raise',Poker.options(G).max);break;
+    case 'all':if(myTurn()&&Poker.options(G)?.all)act('raise',Poker.options(G).max);break;
     case 'raise':raiseBox();break;
     case 'more':case 'minus':setAmount(+$('#amount').value+(b.dataset.go==='more'?10:-10));break;
     case 'set':setAmount(b.dataset.to);break;
-    case 'confirm':setAmount($('#amount').value);act('raise',+$('#amount').value);break;
+    case 'confirm':act('raise',+$('#amount').value);break;
     case 'remove':{
       const p=G.players.find(x=>x.id===b.dataset.id);
       if(mode!=='host'||!p||p===mine())break;

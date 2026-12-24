@@ -340,7 +340,18 @@ dialog .score button{min-width:44px;min-height:34px}
 .prize-row.self b{color:var(--green)}
 .prize-row span{display:flex;align-items:center;justify-content:flex-end;gap:3px;font-size:12px;color:#c6d1df}
 .prize-row svg{width:21px}
+.quip-header,.quip-header>div{display:flex;align-items:center;gap:4px}
+.quip-header{justify-content:space-between;color:var(--gold);font-size:16px;margin-top:16px}
+.quip-header button{font-size:13px;height:34px;padding:0 10px;color:var(--muted);background:#151e2a;transition:none}
+.quip-header button[aria-pressed=true]{background:#3c3021;border-color:#ac8045;color:#ffda8e}
 .quips button{padding:0 4px;font-size:14px}
+.quips .long{grid-column:1/-1}
+.bubble{max-width:180px;white-space:normal;text-align:center;overflow-wrap:anywhere}
+dialog .limit-note{color:#ffda8e;font-size:13px}
+@media(max-width:360px){
+ .quip-header button{padding:0 5px}
+ .quips button{font-size:12px}
+}
 .show-choice{--card:74px}
 .show-choice button{padding:16px 6px;color:var(--gold)}
 dialog .fun-tip{text-align:center;font-size:12px;color:var(--muted);margin:14px 0 0}
