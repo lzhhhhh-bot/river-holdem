@@ -260,3 +260,21 @@ dialog .score button{min-width:44px;min-height:34px}
  .dense .waiting button{height:34px}
  .dense .dealer{left:93%;top:0}
 }
+#mic[hidden]{display:none}
+#mic{padding:0 12px;gap:6px;width:auto}
+#mic[aria-pressed="true"],.live-mic{background:#174b40;border-color:#4bb592;color:#9dffd1}
+.live-mic{position:absolute;display:grid;place-items:center;left:-6px;top:-7px;width:20px;height:20px;border-radius:50%;border:1px solid #81ebbe;box-shadow:0 2px 4px #001c19}
+.live-mic .ico{width:14px;height:14px}
+@media(max-width:650px){
+ #mic{padding:0 7px;gap:3px;font-size:13px}
+ #mic .ico{width:16px}
+ .live-mic{width:16px;height:16px;left:-4px;top:-5px}
+ .live-mic .ico{width:11px;height:11px}
+}
+@media(max-width:380px){
+ .bar:has(#mic:not([hidden])) .brand img{display:none}
+}
+@media(max-width:335px){
+ .bar:has(#mic:not([hidden])) .brand img{display:block}
+ .bar:has(#mic:not([hidden])) .brand div{display:none}
+}

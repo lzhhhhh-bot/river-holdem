@@ -7,18 +7,20 @@
 <meta name="theme-color" content="#0d121b">
 <title>河畔德州 · 好友牌桌</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=5">
 <script defer src="peerjs.min.js"></script>
 <script defer src="game.js?v=4"></script>
 <script defer src="relay.js?v=3"></script>
-<script defer src="room.js?v=4"></script>
-<script defer src="app.js?v=4"></script>
+<script defer src="room.js?v=5"></script>
+<script defer src="voice.js?v=5"></script>
+<script defer src="app.js?v=5"></script>
 </head>
 <body>
 <header><div class="bar">
   <div class="brand"><img src="logo.svg" alt=""><div>河畔德州<small>TEXAS HOLD'EM</small></div></div>
   <nav>
     <button class="mobile gold" data-go="friends" id="friends">好友联机</button>
+    <button data-go="mic" id="mic" aria-pressed="false" hidden>开麦</button>
     <button data-go="sound" id="sound" aria-label="切换音效"></button>
     <button data-go="help" aria-label="玩法说明"><i data-icon="help"></i><span>玩法说明</span></button>
   </nav>

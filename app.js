@@ -1,6 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const icons={
+ mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
+ micOff:'<path d="M9 5a3 3 0 0 1 6 0v6M9 10v2a3 3 0 0 0 4 3M5 10v2a7 7 0 0 0 11 6m3-4v-4M12 19v3m-4 0h8M3 3l18 18"/>',
  help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.4 2.65Q12 12.4 12 14m0 3h.01"/>',
  chips:'<ellipse cx="10" cy="6" rx="7" ry="3"/><path d="M3 6v4c0 4 14 4 14 0V6M3 10v4c0 4 14 4 14 0v-4M7 17c1 4 14 4 14 0v-5q0-2-4-3m0 6q3 0 4-2"/>',
  cup:'<path d="M6 3h12v5a6 6 0 0 1-12 0Zm0 2H2q0 7 5 6m11-6h4q0 7-5 6M12 14v4m-5 3h10m-8-1 3-3 3 3"/>',
@@ -54,7 +56,18 @@ function ding(high=false){
   g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.0001,t+.14);
   o.connect(g).connect(audio.destination);o.start();o.stop(t+.15);
 }
-function soundIcon(){$('#sound').innerHTML=icon(sound?'sound':'mute');$('#sound').title=sound?'关闭音效':'开启音效'}
+function soundIcon(){
+  const b=$('#sound');
+  b.innerHTML=icon(sound?'sound':'mute');b.title=sound?'关闭音效和语音收听':'开启音效和语音收听';
+  b.setAttribute('aria-label',b.title);
+}
+function micIcon(visible,on,pending){
+  const b=$('#mic');
+  b.hidden=!visible;
+  b.setAttribute('aria-pressed',String(on));
+  b.title=pending?'取消开麦':on?'关闭麦克风':'开启麦克风，同桌玩家可以听见你';
+  b.innerHTML=icon(on?'mic':'micOff')+(pending?'取消':on?'闭麦':'开麦');
+}
 function note(text){(modal?$('#dialog'):document.body).append($('#toast'));$('#toast').textContent=text;$('#toast').classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('on'),3000)}
 function closeModal(){document.body.append($('#toast'));$('#dialog').close();modal='';$('#dialogBody').innerHTML=''}
 function popup(kind,title,body,closable=true){
@@ -126,7 +139,7 @@ function players(){
     return '<div class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold?' folded':'')+(p.win?' winner':'')+'">'+
     (p.cards.length&&!p.fold?'<div class="hand '+(p.cards[0]?'open':'')+'">'+p.cards.map(card).join('')+'</div>':'')+
     '<div class="plate">'+face(p.icon)+'<div><b>'+esc(p.name)+(mine?' · 我':'')+'</b><span>'+chip+p.stack+'</span></div>'+
-    (d?'<i class="dealer">D</i>':'')+'</div>'+
+    (d?'<i class="dealer">D</i>':'')+(p.online&&p.mic?'<i class="live-mic" title="已开麦" aria-label="已开麦">'+icon('mic')+'</i>':'')+'</div>'+
     (text?'<div class="tag">'+esc(text)+'</div>':'')+
     (wager&&(!dense||mine)?'<div class="wager">'+chip+p.bet+'</div>':'')+'</div>';
   }).join('');
@@ -166,6 +179,7 @@ function paint(g,id,m,c,time){
   const foldChanged=changed||folded!==mine()?.fold;
   if(changed||foldChanged||!g.running||(moved&&pendingAction!=='earlyFold'))pendingAction=null;
   G=g;myID=id;mode=m;code=c;deadline=time;
+  if(net())Voice.sync(g,id);
   if(moved&&modal==='raise')closeModal();
   if(moved)ding(myTurn()||!g.running);
   $('#mode').textContent=net()?'好友桌':'单人练习';
@@ -232,7 +246,9 @@ async function copy(s){
   catch{popup('copy','长按复制','<input readonly value="'+esc(s)+'">');$('#dialogBody input').select()}
 }
 function leave(){closeModal();history.replaceState(null,'',roomURL());Room.practice(nick());$('#social').innerHTML=social()}
-Room.init({show:paint,note,ready:route=>{closeModal();tab='board';pendingAction=null;G=null;note(route?'已连接好友桌 · '+route:'房间已创建')},
+Voice.init(micIcon,note,sound);
+Room.init({show:paint,note,voiceCapable:Voice.capable,voiceStop:Voice.stop,signal:Voice.signal,
+  ready:route=>{closeModal();tab='board';pendingAction=null;G=null;note(route?'已连接好友桌 · '+route:'房间已创建')},
   busy:text=>popup('busy','好友联机','<p>'+text+'</p>'+btn('cancel','取消','wide'),false),
   fail:(s,retry)=>popup('fail','连接提示','<p>'+esc(s)+'</p>'+btn('cancel','返回练习桌','wide')+(retry?btn('editRoom','修改昵称或房间号','wide','data-code="'+esc(retry)+'"')+btn('retry','重新连接','gold wide','data-code="'+esc(retry)+'"'):''),false)
 });
@@ -240,8 +256,9 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-go]');if(!b)return;
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}
   switch(b.dataset.go){
-    case 'sound':sound=!sound;soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。房主请保持网页在前台，退出会结束房间。房主可在计分板踢出玩家。主动离开立即腾位，检测到掉线后保留座位 30 秒。</p><h3>游戏与计分</h3><p>每人初始 1000 分，小盲 5、大盲 10。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。净分为已结算筹码减去累计补入及初始分。输光可在手间补入 1000 分。离桌清除本桌记录，仅供好友娱乐。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'mic':Voice.toggle();break;
+    case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。房主请保持网页在前台，退出会结束房间。房主可在计分板踢出玩家。主动离开立即腾位，检测到掉线后保留座位 30 秒。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，所有同桌好友都能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，小盲 5、大盲 10。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。净分为已结算筹码减去累计补入及初始分。输光可在手间补入 1000 分。离桌清除本桌记录，仅供好友娱乐。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;

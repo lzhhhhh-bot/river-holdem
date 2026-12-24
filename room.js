@@ -19,6 +19,7 @@ const Room = (() => {
   function stop(){
     epoch++;clearTimeout(timer);clearTimeout(waiter);clearTimeout(retry);clearInterval(heartbeat);
     clearTimeout(signaling);clearTimeout(notifyTimer);live=false;
+    hooks?.voiceStop?.();
     if(mode==='guest'&&channel?.open)channel.close();
     if(mode==='host')for(const c of connections.values())if(c.open)c.send({type:'end'});
     const old=peer,bridge=relay;relay=null;
@@ -89,6 +90,20 @@ const Room = (() => {
   function handle(id,msg){
     const p=game.players.find(p=>p.id===id);
     if(!p||!p.online||!msg)return;
+    if(msg.type==='mic'&&p.voice&&typeof msg.on==='boolean'){
+      if(p.mic!==msg.on){p.mic=msg.on;broadcast()}
+      return;
+    }
+    if(msg.type==='rtc'){
+      // Bind both endpoints to the current seats; never trust a sender supplied by a guest.
+      const target=game.players.find(q=>q.id===msg.to&&q.online&&q.voice&&q.voice===msg.session);
+      if(!p.voice||!target||target===p||!(p.mic||target.mic))return;
+      if(typeof msg.signal!=='string'||msg.signal.length>16000)return;
+      const packet={type:'rtc',from:id,session:p.voice,signal:msg.signal};
+      if(target.id==='host')hooks.signal?.(packet);
+      else connections.get(target.id)?.send(packet);
+      return;
+    }
     if(msg.type==='earlyFold'){
       const actor=game.players[game.turn],phase=game.phase,rev=game.revision;
       if(!Poker.foldEarly(game,id,msg.hand))return;
@@ -120,7 +135,7 @@ const Room = (() => {
       clearInterval(check);
       if(e!==epoch||!id||connections.get(id)!==c)return;
       connections.delete(id);
-      const p=game.players.find(p=>p.id===id);p.online=false;
+      const p=game.players.find(p=>p.id===id);p.online=false;p.mic=false;p.voice='';
       releases.set(id,setTimeout(()=>{
         if(e===epoch&&!p.online)release(id,'掉线超时离桌');
       },30000));
@@ -152,6 +167,7 @@ const Room = (() => {
       if(old?.open)old.send({type:'replaced'});
       if(old)setTimeout(()=>old.close(),300);
       const p=game.players.find(p=>p.id===id);p.online=true;
+      p.voice=msg.voice===true?codeOf(16):'';p.mic=false;
       Poker.log(game,p.name+' · 入座');broadcast();
     });
   }
@@ -185,7 +201,9 @@ const Room = (() => {
     const prefix='river-lzh-v1-';
     function hosted(){
       if(e!==epoch||live||code)return;
-      game=Poker.fresh();Poker.seat(game,me,name);live=true;clearTimeout(waiter);hooks.ready();update();
+      game=Poker.fresh();Poker.seat(game,me,name);
+      game.voiceEnabled=true;game.players[0].voice=hooks.voiceCapable?codeOf(16):'';
+      live=true;clearTimeout(waiter);hooks.ready();update();
     }
     function opened(c){
       if(e!==epoch||channel){c.close();return}
@@ -202,6 +220,7 @@ const Room = (() => {
         if(msg.type==='kicked')return fail('房主已将你移出此桌。',false);
         if(msg.type==='end')return fail('房主已解散牌桌',false);
         if(msg.type==='replaced')return fail('原座位已在其他页面恢复。',false);
+        if(msg.type==='rtc'&&live)return hooks.signal?.(msg);
         if(msg.type!=='state')return;
         if(!live){
           if(msg.version!==2)clearInterval(heartbeat);
@@ -214,7 +233,7 @@ const Room = (() => {
         me=msg.id;game=msg.game;
         hooks.show(game,me,mode,room,msg.remaining?Date.now()+msg.remaining:0);
       });
-      c.send({type:'join',name,token,version:2});
+      c.send({type:'join',name,token,version:2,voice:!!hooks.voiceCapable});
       heartbeat=setInterval(()=>{
         if(!c.open||Date.now()-last>(live?14000:9500))return dropped();
         if(live)c.send({type:'ping'});
