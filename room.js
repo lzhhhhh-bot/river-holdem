@@ -14,6 +14,29 @@ const Room = (() => {
   let relay,heartbeat,retry,signaling,notifyTimer,token='',tokenRoom='',attempt=0;
   const kicked=new Set(),departures=new Map();
   const reactions=new Map();
+  const GRACE_MS=30000,grace=new Map();
+  function cancelGrace(id){
+    const item=grace.get(id);
+    if(item)clearTimeout(item.timer);
+    grace.delete(id);
+  }
+  function holdSeat(id,ms=GRACE_MS){
+    cancelGrace(id);
+    const item={until:Date.now()+Math.max(0,ms)};
+    grace.set(id,item);
+    item.timer=setTimeout(()=>{
+      if(grace.get(id)!==item||mode!=='host'||!live||transferring)return;
+      const p=game.players.find(q=>q.id===id);
+      if(p&&!p.online&&!p.departed)release(id,'掉线超时退赛');
+      else cancelGrace(id);
+    },Math.max(0,ms));
+  }
+  const timeLeft=item=>Math.max(0,item.until-Date.now());
+  function publicView(id){
+    const view=Poker.view(game,id);
+    for(const p of view.players)if(grace.has(p.id))p.reconnectMs=timeLeft(grace.get(p.id));
+    return view;
+  }
   let staged=null,resume=null,transferring=false;
   const moving={type:'moving'};
   let spare=null,guard,watchCode='',pulseTimer,election,term=0,lastBeat=0,knownHost='',beatNo=0,seenBeat=0;
@@ -26,7 +49,7 @@ const Room = (() => {
     mode='guest';
     if(offline){
       returning={name,room};
-      hooks.busy('网络已断开。座位保留，联网后自动回桌…');
+      hooks.busy('网络已断开。请在 30 秒内恢复连接，超时自动退赛。');
     }else connect(name,room,true);
   }
   window.addEventListener?.('offline',()=>{
@@ -94,19 +117,20 @@ const Room = (() => {
     const {history,...state}=game;
     const seats=[...departures].map(([k,p])=>[k,game.players.includes(p)?p.id:{id:p.id,stack:p.stack,bought:p.bought,wins:p.wins}]);
     const packet={type:'succession',room,next:next.id,state,serial,tokens:[...tokens],kicked:[...kicked],seats,
-      interrupted:true,watchCode,term,
+      interrupted:true,watchCode,term,grace:[...grace].map(([id,item])=>[id,timeLeft(item)]),
       remaining:resume?.remaining??Math.max(0,deadline-Date.now())};
-    staged={c,packet};
+    // A backup is for a lost connection. A delivered handoff is an explicit exit.
+    staged={c,packet,exit:{...packet,interrupted:false,prepared:true}};
   }
   function transfer(unloading=false){
     if(mode!=='host'||!live||transferring)return false;
     if(!staged?.c.open)stageExit();
     if(!staged)return false;
-    const {c,packet}=staged;
+    const {c,exit}=staged;
     transferring=true;
     clearTimeout(timer);clearTimeout(resume?.timer);
-    if(unloading&&c.flushPrepared)c.flushPrepared(packet);
-    else c.send({...packet,interrupted:unloading,remaining:resume?.remaining??Math.max(0,deadline-Date.now())});
+    if(unloading&&c.flushPrepared)c.flushPrepared(exit);
+    else c.send({...exit,prepared:false,grace:[...grace].map(([id,item])=>[id,timeLeft(item)]),remaining:resume?.remaining??Math.max(0,deadline-Date.now())});
     for(const other of connections.values())if(other!==c&&other.open){
       if(unloading&&other.flushPrepared)other.flushPrepared(moving);
       else other.send(moving);
@@ -114,11 +138,23 @@ const Room = (() => {
     connections.clear();
     return true;
   }
-  window.addEventListener?.('pagehide',()=>{if(transfer(true))stop()});
-  function leave(){
-    if(mode==='host')return transfer();
+  const leavingTable={type:'leave'};
+  window.addEventListener?.('pagehide',()=>{
+    if(!live||mode==='practice')return;
+    if(!me.startsWith('v'))try{
+      if(localStorage.getItem('river-last-room')===room)localStorage.removeItem('river-last-room');
+    }catch{}
+    leave(true);
+    stop();
+  });
+  window.addEventListener?.('pageshow',event=>{
+    if(event.persisted&&mode!=='practice'&&!live)location.reload();
+  });
+  function leave(unloading=false){
+    if(mode==='host')return transfer(unloading);
     if(mode==='guest'&&channel?.open&&live){
-      channel.send({type:'leave'});
+      if(unloading&&channel.flushPrepared)channel.flushPrepared(leavingTable);
+      else channel.send(leavingTable);
       // Let the leave message flush before tearing down the transport.
       channel=null;
     }
@@ -134,6 +170,7 @@ const Room = (() => {
     if(mode==='host')for(const c of connections.values())if(c.open)c.send({type:'end'});
     const old=peer,bridge=relay;relay=null;
     setTimeout(()=>{old?.destroy();bridge?.stop()},600);
+    for(const id of grace.keys())cancelGrace(id);
     reactions.clear();kicked.clear();departures.clear();connections.clear();tokens.clear();peer=null;channel=null;deadline=0;
   }
   function practice(name){
@@ -179,6 +216,7 @@ const Room = (() => {
     const actor=game.players[game.turn],phase=game.phase;
     const leaving=game.players.find(p=>p.id===id);
     if(!Poker.vacate(game,id,reason))return;
+    cancelGrace(id);
     for(const [k,v] of tokens)if(v===id){
       tokens.delete(k);
       if(reason==='被房主移出')kicked.add(k);
@@ -194,7 +232,7 @@ const Room = (() => {
     // Removing a different seat must not grant the current player extra time.
     if(resume){
       resume.waiting.delete(id);
-      if(actor!==game.players[game.turn]||phase!==game.phase)resume.remaining=Poker.TURN_MS;
+      if(actor!==game.players[game.turn]||phase!==game.phase)resume.remaining=game.tournament?.waiting.length?Poker.REBUY_MS:Poker.TURN_MS;
       if(!resume.waiting.size)return finishResume();
       return broadcast();
     }
@@ -207,15 +245,16 @@ const Room = (() => {
       game.standbyId=staged?.c.standby?staged.packet.next:null;
     }
     if(mode==='host')for(const [id,c] of connections)if(c.open){
-      const state=Poker.view(game,id);
+      const state=publicView(id);
+      if(c.viewer&&c.retired?.())state.retired=true;
       const latest=game.history[0]?.hand||0;
       if(c.protocol2&&c.sentHistory===latest)delete state.history;
       c.sentHistory=latest;
       const backup=c.standby&&staged?.c===c?staged.packet:undefined;
       c.send({type:'state',version:2,id,game:state,backup,remaining:Math.max(0,deadline-Date.now())});
-      if(staged)c.prepare?.(staged.c===c?staged.packet:moving);
+      if(staged)c.prepare?.(staged.c===c?staged.exit:moving);
     }
-    if(!resume)hooks.show(Poker.view(game,me),me,mode,room,deadline);
+    if(!resume)hooks.show(publicView(me),me,mode,room,deadline);
   }
   function handle(id,msg){
     const p=game.players.find(p=>p.id===id);
@@ -287,7 +326,8 @@ const Room = (() => {
       connections.delete(id);
       if(c.viewer){broadcast();return}
       const p=game.players.find(p=>p.id===id);p.online=false;p.mic=false;p.voice='';
-      Poker.log(game,p.name+' · 离线');broadcast();
+      holdSeat(id);
+      Poker.log(game,p.name+' · 离线，保留座位 30 秒');broadcast();
     };
     c.on('close',drop);c.on('error',drop);
     c.on('data',async msg=>{
@@ -313,24 +353,30 @@ const Room = (() => {
       c.joining=true;
       const seatKey=await fingerprint(msg.token);
       if(e!==epoch||!c.open)return;
-      if(msg.type==='watch'){
+      const retired=()=>game.tournament?.entries.some(q=>q.id===departures.get(seatKey)?.id);
+      if(msg.type==='watch'||retired()){
         if(kicked.has(seatKey))return reject('房主已将你移出此桌');
         if([...connections.values()].filter(q=>q.viewer).length>=8)return reject('观战席已满，请稍后再试');
         id='v'+(++serial);c.protocol2=true;c.viewer=name;c.sit=sit;
+        c.retired=retired;
         connections.set(id,c);broadcast();return;
       }
       sit();
       function sit(){
         if(kicked.has(seatKey))return reject('房主已将你移出此桌');
+        if(retired())return reject('本场已退赛，请等下一场再入座。');
         let next=tokens.get(seatKey);
         if(next===me)return reject('你已在其他页面主持这张牌桌。');
+        if(next&&grace.has(next)&&!timeLeft(grace.get(next))){
+          release(next,'掉线超时退赛');
+          return reject('重连已超时，座位已释放。');
+        }
         if(!next){
           const prior=departures.get(seatKey);
           if(prior&&game.players.includes(prior))return reject('请等本手结算后再回来观战。');
-          const returning=prior&&game.tournament?.entries.some(e=>e.id===prior.id);
-          if(game.tournament?.done&&!returning)return reject('本场已结束，请等房主筹备下一场后加入。');
+          if(game.tournament?.done)return reject('本场已结束，请等房主筹备下一场后加入。');
           if(game.players.some(q=>!q.departed&&q.name===name))return reject('昵称已被使用，请换一个昵称');
-          next=returning?prior.id:'p'+(++serial);
+          next='p'+(++serial);
           if(!Poker.seat(game,next,name))return reject('本桌已满，最多 '+Poker.LIMIT+' 人');
           if(prior){
             const seat=game.players[game.players.length-1];
@@ -340,10 +386,11 @@ const Room = (() => {
           }
           tokens.set(seatKey,next);
         }
-        if(c.viewer){connections.delete(id);delete c.viewer;delete c.sit}
+        if(c.viewer){connections.delete(id);delete c.viewer;delete c.sit;delete c.retired}
         c.protocol2=msg.version===2;c.migrate=msg.migrate===true;
         c.standby=msg.standby===true;
         id=next;const old=connections.get(id);connections.set(id,c);
+        cancelGrace(id);
         if(old?.open)old.send({type:'replaced'});
         if(old)setTimeout(()=>old.close(),300);
         const p=game.players.find(p=>p.id===id);p.online=true;
@@ -383,6 +430,8 @@ const Room = (() => {
     const remaining=actor===game.players[game.turn]&&phase===game.phase?packet.remaining:
       game.tournament?.waiting.length?Poker.REBUY_MS:Poker.TURN_MS;
     const waiting=new Set();
+    const previousGrace=new Map(packet.grace||[]);
+    const elapsed=Math.max(0,Date.now()-(packet.receivedAt??Date.now()));
     for(const p of game.players){
       if(p.departed)continue;
       p.mic=false;
@@ -393,6 +442,9 @@ const Room = (() => {
       }
       if(p.online)waiting.add(p.id);
       p.online=false;p.voice='';
+      const left=previousGrace.has(p.id)?previousGrace.get(p.id)-elapsed:
+        p.id===previous?GRACE_MS-(Date.now()-(packet.lostAt??Date.now())):GRACE_MS;
+      holdSeat(p.id,left);
     }
     game.migrating=true;
     resume={waiting,remaining,timer:setTimeout(finishResume,12000)};
@@ -423,7 +475,7 @@ const Room = (() => {
       stop(true);
       if(wasLive&&spare)scheduleElection();
       if(attempt>=5&&!spare){clearGuard();return hooks.fail('暂时无法连接牌桌。网络恢复后可用原房间号重进。',code,watch)}
-      hooks.busy(watch?'正在恢复观战…':spare?'正在检查房主连接，准备接管牌桌…':'正在重连，保留原座位…');
+      hooks.busy(watch?'正在恢复观战…':spare?'正在检查房主连接，准备接管牌桌…':'正在重连，掉线超过 30 秒将自动退赛…');
       retry=setTimeout(()=>connect(name,code,true,null,watch),Math.min(++attempt,4)*700);
     };
     waiter=setTimeout(()=>{
@@ -465,6 +517,7 @@ const Room = (() => {
       let last=Date.now(),turnEnds=0;
       const dropped=()=>{
         if(e!==epoch||channel!==c)return;
+        if(spare)spare.lostAt??=Date.now();
         if(spare&&turnEnds)spare.remaining=Math.max(0,Math.min(spare.remaining,turnEnds-last));
         recover();
       };
@@ -474,6 +527,7 @@ const Room = (() => {
         last=Date.now();
         if(msg.type==='succession'&&live&&msg.room===room&&msg.next===me&&msg.state?.hostId===game.hostId){
           if(turnEnds&&game.revision===msg.state.revision)msg.remaining=Math.min(msg.remaining,Math.max(0,turnEnds-Date.now()));
+          msg.receivedAt=msg.prepared&&spare?.receivedAt?spare.receivedAt:Date.now();
           return connect(name,'',false,msg);
         }
         if(msg.type==='moving'&&live)return recover();
@@ -492,13 +546,14 @@ const Room = (() => {
           relay?.stop(c.relay?c:null);
           if(c.relay){const old=peer;peer=null;old?.destroy()}
           hooks.ready(c.relay?'中继':'直连');
+          c.prepare?.(leavingTable);
         }
         if(!msg.game.history)msg.game.history=game?.history||[];
         me=msg.id;game=msg.game;
         watch=me.startsWith('v');
         if(msg.backup?.next===me&&msg.backup.room===room&&msg.backup.state.hostId===game.hostId){
           monitor(msg.backup.watchCode,msg.backup.term,game.hostId);
-          spare=msg.backup;spare.history=game.history;lastBeat=Date.now();
+          spare=msg.backup;spare.history=game.history;lastBeat=spare.receivedAt=Date.now();
         }else if(watchCode)clearGuard();
         if(msg.game.migrating){c.resuming=true;hooks.busy('房主已交接，正在恢复牌桌…');return}
         if(c.resuming){c.resuming=false;hooks.ready('牌桌已恢复')}

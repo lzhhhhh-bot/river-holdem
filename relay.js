@@ -56,7 +56,7 @@ const Relay=(()=>{
     function push(value){
       const data={n:++tx,value};
       queue=queue.then(async()=>publish(out+sid,await seal(key,out+sid,data))).catch(()=>channel.close(false));
-      if(prepared&&value?.type==='pong')prepare(prepared.value);
+      if(prepared&&value&&value.type!=='state'&&value.type!=='leave'&&value.type!=='succession'&&value.type!=='moving')prepare(prepared.value);
       else prepared=null;
     }
     const channel={

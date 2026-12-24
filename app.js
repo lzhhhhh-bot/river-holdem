@@ -114,7 +114,8 @@ function social(){
     (deputy?'<small>备用房主 · '+esc(deputy.name)+'　同步完整牌局</small>':'')+
     (G.viewers?.length?'<div class="viewers">观战 '+G.viewers.length+' 人 · '+G.viewers.map(esc).join('、')+'</div>':'')+
     '<div class="pair">'+(t?.done?'':btn('invite',icon('copy')+'邀请好友','gold'))+
-    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+'</div>';
+    (t?btn('scores',t.done?'比赛排名':'排名',t.done?'gold':''):'')+'</div>'+
+    (watching()||t?.done?'':'<div class="viewers">关页或刷新会退赛 · 意外断线保留 30 秒</div>');
 }
 function tournamentBoard(){
   const t=G.tournament;
@@ -177,6 +178,7 @@ function players(){
     const mine=p.id===myID,now=turn()===p,d=G.players[G.dealer]===p;
     const title=TableFun.title(p.id);
     let text=!p.online?'离线':now?'思考中':p.fold?'已弃牌':p.playing&&!G.running?signed(p.delta):p.tag;
+    if(!p.online&&Number.isFinite(p.reconnectMs))text='离线 '+Math.ceil(p.reconnectMs/1000)+'s';
     const wager=G.running&&p.bet>0;
     if(dense&&wager&&!mine)text=(text||'已下')+' '+p.bet;
     return '<div data-player="'+esc(p.id)+'" class="seat '+spots[list.length][i]+(now?' active':'')+(p.fold?' folded':'')+(p.win?' winner':'')+'">'+
@@ -184,7 +186,7 @@ function players(){
     '<div class="plate">'+face(p.icon)+'<div><b>'+esc(p.name)+(mine?' · 我':'')+'</b><span>'+chip+p.stack+'</span>'+(title?'<small class="byname">'+title+'</small>':'')+'</div>'+
     (G.fun&&p.online&&!watching()?btn('fun','','seat-hit','data-id="'+esc(p.id)+'" aria-label="与'+esc(p.name)+'互动"'):'')+
     (d?'<i class="dealer">D</i>':'')+(p.online&&p.mic?'<i class="live-mic" title="已开麦" aria-label="已开麦">'+icon('mic')+'</i>':'')+'</div>'+
-    (text?'<div class="tag">'+esc(text)+'</div>':'')+
+    (text?'<div class="tag"'+(!p.online&&Number.isFinite(p.reconnectMs)?' data-until="'+(Date.now()+p.reconnectMs)+'"':'')+'>'+esc(text)+'</div>':'')+
     (wager&&(!dense||mine)?'<div class="wager">'+chip+p.bet+'</div>':'')+'</div>';
   }).join('');
 }
@@ -198,6 +200,7 @@ function controls(){
   const p=mine();
   const t=G.tournament;
   if(t?.done)return '<div class="finish"><b>锦标赛结束</b>'+btn('podium','查看排名','gold')+'</div>';
+  if(!p&&G.retired)return '<div class="finish"><b>本场已退赛 · 观战中</b>'+btn('scores','查看排名')+'</div>';
   if(!p)return '<div class="finish"><div><b>正在观战</b><small>'+(G.running?'等待 '+esc(turn().name)+' 行动 <span id="clock"></span>':'只看公开牌 · 不占比赛座位')+'</small></div>'+btn('sit',G.players.length>=Poker.LIMIT?'座位已满':'入座参赛','gold',G.players.length>=Poker.LIMIT?'disabled':'')+'</div>';
   if(t?.waiting.length){
     const buy=Poker.canBuy(G,p);
@@ -226,6 +229,7 @@ function controls(){
     btn('raise',icon('up')+(G.price?'加注':'下注'),'gold',enabled&&o.raise?'':'disabled')+btn('all','全下','all',enabled&&o.raise?'':'disabled')+'</div>';
 }
 function clock(){
+  for(const el of document.querySelectorAll('.tag[data-until]'))el.textContent='离线 '+Math.max(0,Math.ceil((Number(el.dataset.until)-Date.now())/1000))+'s';
   if(deadline)for(const el of document.querySelectorAll('#clock,.buy-clock'))el.textContent=Math.max(0,Math.ceil((deadline-Date.now())/1000))+'s';
 }
 setInterval(clock,250);
@@ -307,6 +311,7 @@ function join(prefill=''){
   if(name==='小狐狸')name='牌友'+(100+Poker.rand(900));
   popup('join','加入房间','<label>你的昵称<input id="nickname" maxlength="10" value="'+esc(name)+'"></label>'+
     '<label>房间号<input autocapitalize="characters" id="roomInput" value="'+esc(prefill)+'" maxlength="6" placeholder="输入 6 位房间号"></label>'+
+    '<p>入座后关页或刷新会退出对局。意外断线可在 30 秒内重连。</p>'+
     '<div class="pair">'+btn('watch','只看牌')+btn('connect','加入牌桌','gold')+'</div>');
   $('#dialogBody #nickname').oninput=e=>name=e.target.value;
   $('#roomInput').focus();
@@ -330,7 +335,7 @@ document.addEventListener('click',e=>{
     case 'sit':if(watching())Room.send({type:'sit'});break;
     case 'mic':Voice.toggle();break;
     case 'sound':sound=!sound;Voice.setSound(sound);soundIcon();ding();try{localStorage.setItem('river-mute',sound?'0':'1')}catch{}break;
-    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主断网或关页时自动交接。掉线后在原浏览器打开邀请链接或输入原房间号，点「加入牌桌」即可回座。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。弃牌后自己的牌变灰，其他人仍看到牌背。右上角可单独退出房间或退出观战。</p><h3>赢家与奖励</h3><p>每手赢家在桌心撒金币，配一句随机嘲讽。锦标赛净赢得 1 星，连胜从第二手起每手得 2 星，集 3 星解锁烟花。每连亏 3 手或一手净亏至少一半起手筹码，得 1 星并解锁锦鲤。计分板「奖励」可查进度。动效和星星不影响筹码。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，其他入座的好友就能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭网页只算掉线。确认离桌或被踢才算退赛。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
+    case 'help':popup('help','牌桌说明','<h3>好友联机</h3><p>进房时选「只看牌」可旁观，观众不能发言或看未公开底牌。有空位时可点「入座参赛」。创建房间，把链接或房间号发给朋友。2–10 人入座，房主发牌。一名在线好友的浏览器会备份完整牌局，请只与信任的好友开桌。房主关页会自动退赛并交接。临时断网后请在 30 秒内用原浏览器重新连接。离线仍下盲注，行动超时自动过牌或弃牌。房主可在计分板踢人。</p><h3>牌桌互动</h3><p>点好友头像投掷道具，或点「互动」发快捷嘲讽。每次间隔 1.8 秒。结算后点「亮牌」可公开一张或两张自己的底牌，本手内不能收回。计分板的「称号」页展示本场得主。弃牌后自己的牌变灰，其他人仍看到牌背。右上角可单独退出房间或退出观战。</p><h3>赢家与奖励</h3><p>每手赢家在桌心撒金币，配一句随机嘲讽。锦标赛净赢得 1 星，连胜从第二手起每手得 2 星，集 3 星解锁烟花。每连亏 3 手或一手净亏至少一半起手筹码，得 1 星并解锁锦鲤。计分板「奖励」可查进度。动效和星星不影响筹码。</p><h3>牌桌语音</h3><p>进房默认闭麦。点顶部「开麦」并允许使用麦克风，其他入座的好友就能听见你。头像旁的绿色麦克风表示已开麦。点「闭麦」停止采集，喇叭控制收听和音效。切到后台或断线会自动闭麦。</p><h3>游戏与计分</h3><p>每人初始 1000 分，盲注从 5 / 10 开始。用两张底牌和五张公共牌组出最强的五张。加注金额指本轮总额。未全下时可提前弃牌，点击立即生效，本手不能撤回。联机每次行动限时 15 秒，超时自动过牌或弃牌。</p><p>全下按投入分池，同牌平分。单人练习可反复补分。</p><h3>好友锦标赛</h3><p>有空位时可中途加入，下一手开始参赛。新选手初始 1000 分，已出局者名次顺延。每 6 手升一次盲注，最高 1000 / 2000。首次输光后有 30 秒决定是否补入 1000 分。每场限补一次，放弃、超时或再次输光即出局，可继续观战。房主出局仍可发牌。</p><p>只剩一人拿到全部筹码时自动结算。越晚出局名次越高，同手出局比较本手开始前的筹码，等额并列。关闭、刷新或跳离网页按退出处理，切到后台不主动退赛。意外掉线保留 30 秒，超时自动退赛。退赛后本场只能观战，被踢后不可重进。退赛者的剩余筹码加入下一手主池，若只剩一人则直接归冠军。</p><h3>牌型从大到小</h3><p>皇家同花顺 › 同花顺 › 四条 › 葫芦 › 同花 › 顺子 › 三条 › 两对 › 一对 › 高牌</p>');break;
     case 'close':closeModal();if(!net())$('#social').innerHTML=social();break;
     case 'friends':popup('friends','牌桌','<div class="details">'+social()+'</div>');break;
     case 'scores':popup('scores','本桌战绩','<div class="details">'+ledger()+'</div>');break;
@@ -352,7 +357,7 @@ document.addEventListener('click',e=>{
     }
     case 'code':copy(code);break;
     case 'invite':copy(invitation());break;
-    case 'leave':if(watching()){Room.leave();leave();break}popup('leave','退出房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。想稍后回来，请直接关闭网页。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p><div class="pair">'+btn('close','留在牌桌')+btn('cancel','确定退出','fold')+'</div>');break;
+    case 'leave':if(watching()){Room.leave();leave();break}popup('leave','退出房间？','<p>'+(mode==='host'?(Room.successor()?'房主将自动转给「'+esc(Room.successor())+'」，其他人继续本局。':'没有可接任的在线好友，离开将结束房间。'):'')+(G.tournament&&!G.tournament.done?'确认离开视为退赛。关页或刷新也会退赛，本场再进只能观战。未全下按弃牌处理，已全下仍结算。剩余筹码转入下一手主池或归冠军。':'')+'</p><div class="pair">'+btn('close','留在牌桌')+btn('cancel','确定退出','fold')+'</div>');break;
     case 'editRoom':leave();join(b.dataset.code);break;
     case 'retry':if(b.dataset.watch)Room.watch(nick(),b.dataset.code);else Room.connect(nick(),b.dataset.code);break;
     case 'cancel':
